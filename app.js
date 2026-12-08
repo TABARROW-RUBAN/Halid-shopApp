@@ -80,6 +80,7 @@
     profile: { icon: 'circle-user', label: 'Profil', title: 'Mon profil' }
   };
 
+  /* Toutes les pages accessibles à cet utilisateur, dans l'ordre logique. */
   function navItems() {
     const items = [];
     if (can('view_dashboard')) items.push('dashboard');
@@ -91,36 +92,112 @@
     return items;
   }
 
+  /* Sur téléphone, seuls les 4 premiers tiennent dans la barre du bas ;
+     le reste passe derrière un bouton « ⋯ ». */
+  const MOBILE_PRIMARY = 4;
+
+  function splitNav() {
+    const items = navItems();
+    if (items.length <= MOBILE_PRIMARY + 1) return { primary: items, overflow: [] };
+    return {
+      primary: items.slice(0, MOBILE_PRIMARY),
+      overflow: items.slice(MOBILE_PRIMARY)
+    };
+  }
+
   let unreadCount = 0;
 
   function buildNav() {
     const items = navItems();
+    const { primary, overflow } = splitNav();
     const badge = n => n > 0 ? '<span class="nbadge">' + (n > 9 ? '9+' : n) + '</span>' : '';
+    const badgeFor = id => (id === 'notifications' ? badge(unreadCount) : '');
 
-    // Bottom bar (mobile)
-    $('bottomNav').innerHTML = items.map(id =>
+    // ---- Bottom bar (téléphone) : 4 boutons + « ⋯ » ----
+    let html = primary.map(id =>
       '<button data-target="' + id + '"><i class="fas fa-' + PAGES[id].icon + '"></i>' + PAGES[id].label +
-      (id === 'notifications' ? badge(unreadCount) : '') + '</button>').join('');
+      badgeFor(id) + '</button>').join('');
+
+    if (overflow.length) {
+      const hasUnreadInOverflow = overflow.includes('notifications') && unreadCount > 0;
+      html += '<button class="nav-more" data-more="1" aria-label="Plus de pages">' +
+        '<i class="fas fa-ellipsis"></i>' +
+        (hasUnreadInOverflow ? badge(unreadCount) : '') + 'Plus</button>';
+    }
+    $('bottomNav').innerHTML = html;
 
     // Sidebar (ordinateur)
     const side = $('sideNav');
     if (side) side.innerHTML = items.map(id =>
       '<button data-target="' + id + '"><i class="fas fa-' + PAGES[id].icon + '"></i><span>' + PAGES[id].title + '</span>' +
-      (id === 'notifications' ? badge(unreadCount) : '') + '</button>').join('');
+      badgeFor(id) + '</button>').join('');
 
-    document.querySelectorAll('#bottomNav button, #sideNav button').forEach(b => {
+    document.querySelectorAll('#sideNav button').forEach(b => {
       b.onclick = () => show(b.dataset.target);
     });
+    document.querySelectorAll('#bottomNav button[data-target]').forEach(b => {
+      b.onclick = () => show(b.dataset.target);
+    });
+    // Le bouton « ⋯ » ouvre la feuille des pages restantes
+    const more = document.querySelector('#bottomNav button[data-more]');
+    if (more) more.onclick = () => openNavMore(overflow);
     const bd = $('notifBadge');
     if (bd) { bd.style.display = unreadCount > 0 ? 'grid' : 'none'; bd.textContent = unreadCount > 9 ? '9+' : unreadCount; }
   }
 
+  /* Feuille « plus de pages » : s'ouvre au-dessus de la bottom bar
+     et affiche les pages qui ne tiennent pas dans les 4 boutons. */
+  let navMoreEl = null;
+
+  function openNavMore(overflow) {
+    closeNavMore();
+    const active = (document.querySelector('.page.active') || {}).id || '';
+
+    navMoreEl = document.createElement('div');
+    navMoreEl.className = 'nav-more-sheet';
+    navMoreEl.innerHTML =
+      '<div class="nm-panel">' +
+      '<div class="nm-grab"></div>' +
+      '<p class="nm-title">Plus de pages</p>' +
+      '<div class="nm-grid">' +
+      overflow.map(id => {
+        const isActive = active === 'section-' + id;
+        const badge = id === 'notifications' && unreadCount > 0
+          ? '<span class="nbadge" style="top:4px;right:14px">' + (unreadCount > 9 ? '9+' : unreadCount) + '</span>'
+          : '';
+        return '<button data-target="' + id + '" style="position:relative" class="' + (isActive ? 'active' : '') + '">' +
+          '<i class="fas fa-' + PAGES[id].icon + '"></i>' + PAGES[id].title.replace(/^(Mon |Mes )/, '') +
+          badge + '</button>';
+      }).join('') +
+      '</div></div>';
+
+    document.body.appendChild(navMoreEl);
+
+    navMoreEl.addEventListener('click', e => {
+      if (e.target === navMoreEl) return closeNavMore();
+      const b = e.target.closest('[data-target]');
+      if (b) { closeNavMore(); show(b.dataset.target); }
+    });
+  }
+
+  function closeNavMore() {
+    if (navMoreEl) { navMoreEl.remove(); navMoreEl = null; }
+  }
+
   function show(t) {
     document.querySelectorAll('.page').forEach(e => e.classList.remove('active'));
+    closeNavMore();
     const s = $('section-' + t);
     if (s) s.classList.add('active');
-    document.querySelectorAll('#bottomNav button, #sideNav button').forEach(b =>
+    document.querySelectorAll('#sideNav button').forEach(b =>
       b.classList.toggle('active', b.dataset.target === t));
+    // Sur téléphone : un onglet n'est actif que s'il est dans la barre ;
+    // sinon on met en évidence le bouton « ⋯ ».
+    const inBar = !!document.querySelector('#bottomNav button[data-target="' + t + '"]');
+    document.querySelectorAll('#bottomNav button[data-target]').forEach(b =>
+      b.classList.toggle('active', b.dataset.target === t));
+    const moreBtn = document.querySelector('#bottomNav button[data-more]');
+    if (moreBtn) moreBtn.classList.toggle('active', !inBar);
     const title = $('tbTitle');
     if (title && PAGES[t]) title.textContent = PAGES[t].title;
     window.scrollTo(0, 0);
@@ -941,7 +1018,53 @@
     $('btnPdfList').onclick = openPdfModal;
     $('btnPdfFinance').onclick = openPdfModal;
     $('pdfGenerateBtn').onclick = generatePdf;
-    $('rowExport').onclick = () => HalidDB.exportDBFile();
+    $('rowExport').onclick = () => {
+      HalidDB.exportDBFile();
+      toast('Sauvegarde téléchargée. Importez-la sur l\'autre appareil via « Importer une sauvegarde ».');
+    };
+
+    /* Import : remplace les données locales par une sauvegarde
+       venue d'un autre appareil. Confirmation obligatoire. */
+    $('rowImport').onclick = () => $('importFile').click();
+    $('importFile').onchange = async e => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      if (!confirm('Importer cette sauvegarde ?\n\n⚠️ Les données actuellement sur CET appareil seront REMPLACÉES.\n\nFaites d\'abord un export si vous voulez les garder.')) return;
+      try {
+        const res = await HalidDB.importDBFile(file);
+        const s2 = res.stats;
+        alert('Import terminé ✔\n\n' +
+          s2.users + ' compte(s)\n' +
+          s2.reports + ' rapport(s)\n' +
+          s2.movements + ' mouvement(s) de caisse\n' +
+          s2.transfers + ' transfert(s)\n' +
+          s2.shortages + ' manquant(s)\n\n' +
+          'L\'application va se recharger.');
+        localStorage.removeItem('halidShopCurrentUser');
+        location.href = 'index.html';
+      } catch (err) {
+        console.error(err);
+        toast('Import impossible : ' + (err.message || err), 'error');
+      }
+    };
+
+    // Installer l'application (affiché seulement si le navigateur le permet)
+    const installRow = $('rowInstall');
+    if (installRow) {
+      const refreshInstallRow = () => {
+        const canInstall = window.HalidSplash && window.HalidSplash.canInstall && window.HalidSplash.canInstall();
+        const installed = window.HalidSplash && window.HalidSplash.isStandalone && window.HalidSplash.isStandalone();
+        installRow.style.display = (canInstall && !installed) ? 'flex' : 'none';
+      };
+      refreshInstallRow();
+      window.addEventListener('beforeinstallprompt', () => setTimeout(refreshInstallRow, 50));
+      installRow.onclick = async () => {
+        const res = await window.HalidSplash.promptInstall();
+        if (!res.ok) toast("Utilisez le menu du navigateur : « Installer l'application ».", 'error');
+        else refreshInstallRow();
+      };
+    }
 
     // Segments / filtres
     document.querySelectorAll('#cashDirection button').forEach(b => b.onclick = () => setCashDirection(b.dataset.d));

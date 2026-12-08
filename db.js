@@ -362,15 +362,78 @@ async function authChangePassword(userId, newPassword) {
   return { ok: true };
 }
 
-/* ---------- Export ---------- */
+/* ============================================================
+   TRANSFERT DE DONNÉES ENTRE APPAREILS
+   L'application est 100 % locale : chaque appareil a sa propre base.
+   Ces deux fonctions permettent de déplacer les données à la main.
+   ============================================================ */
+
+/** Exporte la base complète en fichier .sqlite téléchargeable. */
 async function exportDBFile() {
   const blob = new Blob([db.export()], { type: 'application/x-sqlite3' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
   a.href = url;
-  a.download = `halid_shop_backup_${new Date().toISOString().split('T')[0]}.sqlite`;
+  a.download = `halid_shop_sauvegarde_${stamp}.sqlite`;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+/**
+ * Restaure une base exportée depuis un autre appareil.
+ * Remplace intégralement les données locales après confirmation.
+ * @param {File} file
+ */
+async function importDBFile(file) {
+  if (!file) throw new Error('Aucun fichier sélectionné.');
+
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  if (bytes.length < 100) throw new Error('Fichier trop petit : ce n est pas une sauvegarde valide.');
+
+  // Vérifie que c'est bien une base SQLite avant d'écraser quoi que ce soit.
+  const header = String.fromCharCode.apply(null, bytes.slice(0, 15));
+  if (header !== 'SQLite format 3') {
+    throw new Error('Ce fichier n est pas une sauvegarde Halid Shop (.sqlite).');
+  }
+
+  // Charge dans une base temporaire pour vérifier qu'elle est lisible.
+  const candidate = new SQL.Database(bytes);
+  let tables = [];
+  try {
+    const res = candidate.exec("SELECT name FROM sqlite_master WHERE type='table'");
+    tables = res.length ? res[0].values.map(v => v[0]) : [];
+  } catch (e) {
+    candidate.close();
+    throw new Error('Sauvegarde illisible ou corrompue.');
+  }
+  if (!tables.includes('users') || !tables.includes('reports')) {
+    candidate.close();
+    throw new Error('Ce fichier ne contient pas les données de Halid Shop.');
+  }
+  candidate.close();
+
+  // Remplace la base en mémoire, applique les migrations, puis sauvegarde.
+  db = new SQL.Database(bytes);
+  db.run(SCHEMA_SQL);
+  migrateSchema();
+  await persistDB();
+  return { ok: true, stats: countStats() };
+}
+
+/** Petites statistiques, pour rassurer l'utilisateur après un import. */
+function countStats() {
+  const one = (sql) => {
+    try { const r = dbGet(sql); return r ? Object.values(r)[0] : 0; } catch (e) { return 0; }
+  };
+  return {
+    users: one('SELECT COUNT(*) AS n FROM users'),
+    reports: one('SELECT COUNT(*) AS n FROM reports'),
+    movements: one('SELECT COUNT(*) AS n FROM cash_movements'),
+    transfers: one('SELECT COUNT(*) AS n FROM transfers'),
+    shortages: one('SELECT COUNT(*) AS n FROM shortages')
+  };
 }
 
 /* ============================================================
@@ -688,7 +751,7 @@ window.HalidDB = {
   verifyPassword,
   authLogin,
   authChangePassword,
-  exportDBFile,
+  exportDBFile, importDBFile, countStats,
   getInstance: () => db,
   /* Boutiques */
   SHOPS, SHOP_IDS, shopLabel, todayISO,
