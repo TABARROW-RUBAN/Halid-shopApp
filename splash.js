@@ -67,9 +67,113 @@
   // Masquage immédiat si la page était déjà chargée (cache / retour arrière)
   if (document.readyState === 'complete') setTimeout(hideSplash, 60);
 
+  /* ============================================================
+     4. INSTALLATION DE L'APPLICATION (PWA)
+     Chrome exige d'intercepter `beforeinstallprompt` et de déclencher
+     l'installation depuis un geste de l'utilisateur. Sans ce code,
+     « Installer l'application » peut rester bloqué sur « installation
+     en cours… » et ne rien faire.
+     ============================================================ */
+  let deferredPrompt = null;
+
+  window.addEventListener('beforeinstallprompt', e => {
+    // Empêche la mini-barre automatique de Chrome : on affiche la nôtre.
+    e.preventDefault();
+    deferredPrompt = e;
+    showInstallBanner();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredPrompt = null;
+    removeInstallBanner();
+    try { localStorage.setItem('halid_installed', '1'); } catch (err) {}
+  });
+
+  function installBannerEl() { return document.getElementById('installBanner'); }
+
+  function removeInstallBanner() {
+    const el = installBannerEl();
+    if (el) el.remove();
+  }
+
+  function alreadyInstalledOrRefused() {
+    try {
+      if (localStorage.getItem('halid_install_dismissed') === '1') return true;
+      if (localStorage.getItem('halid_installed') === '1') return true;
+    } catch (e) {}
+    return isStandalone();
+  }
+
+  function showInstallBanner() {
+    if (alreadyInstalledOrRefused()) return;
+    if (installBannerEl()) return;
+
+    const el = document.createElement('div');
+    el.id = 'installBanner';
+    el.innerHTML =
+      '<div class="ib-inner">' +
+      '<img src="image/icon-192.png" alt="">' +
+      '<div class="ib-text">' +
+      '<b>Installer Halid Shop</b>' +
+      '<span>Accès direct, plein écran, sans barre du navigateur</span>' +
+      '</div>' +
+      '<button class="ib-yes" type="button">Installer</button>' +
+      '<button class="ib-no" type="button" aria-label="Plus tard">✕</button>' +
+      '</div>';
+
+    document.body.appendChild(el);
+
+    el.querySelector('.ib-yes').addEventListener('click', async () => {
+      if (!deferredPrompt) { removeInstallBanner(); return showIosHint(); }
+      deferredPrompt.prompt();
+      try {
+        const choice = await deferredPrompt.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          try { localStorage.setItem('halid_installed', '1'); } catch (e) {}
+        } else {
+          try { localStorage.setItem('halid_install_dismissed', '1'); } catch (e) {}
+        }
+      } catch (e) { console.warn('Installation :', e); }
+      deferredPrompt = null;
+      removeInstallBanner();
+    });
+
+    el.querySelector('.ib-no').addEventListener('click', () => {
+      try { localStorage.setItem('halid_install_dismissed', '1'); } catch (e) {}
+      removeInstallBanner();
+    });
+  }
+
+  /* iOS / Safari n'a pas `beforeinstallprompt` : on explique la marche à suivre. */
+  function showIosHint() {
+    const el = document.createElement('div');
+    el.id = 'installBanner';
+    el.innerHTML =
+      '<div class="ib-inner ib-ios">' +
+      '<div class="ib-text"><b>Installer sur iPhone</b>' +
+      '<span>Appuyez sur <strong>Partager</strong> ⬆️ puis <strong>« Sur l\'écran d\'accueil »</strong>.</span></div>' +
+      '<button class="ib-no" type="button" aria-label="Fermer">✕</button></div>';
+    document.body.appendChild(el);
+    el.querySelector('.ib-no').addEventListener('click', () => el.remove());
+  }
+
+  /* Déclenchement manuel (bouton dans le profil, par exemple). */
+  async function promptInstall() {
+    if (isStandalone()) return { ok: false, reason: 'already-installed' };
+    if (!deferredPrompt) return { ok: false, reason: 'unavailable' };
+    deferredPrompt.prompt();
+    const choice = await deferredPrompt.userChoice;
+    deferredPrompt = null;
+    removeInstallBanner();
+    return { ok: true, accepted: !!(choice && choice.outcome === 'accepted') };
+  }
+
   window.HalidSplash = {
     hide: hideSplash,
     isStandalone,
+    canInstall: () => !!deferredPrompt,
+    promptInstall,
+    showInstallBanner,
     /** À appeler quand l'application est réellement prête. */
     ready() { hideSplash(); }
   };

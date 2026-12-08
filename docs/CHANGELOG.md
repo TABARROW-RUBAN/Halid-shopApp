@@ -1,5 +1,50 @@
 # Journal des modifications
 
+## Version 7 — décembre 2026
+
+Trois problèmes signalés après la mise en ligne, corrigés ici.
+
+### 1. Installation sur téléphone qui ne finissait jamais
+Le navigateur affichait « Installation en cours… » puis rien. La barre du
+navigateur restait visible : l'application n'était jamais réellement installée.
+
+**Cause** : l'application ne capturait pas l'événement `beforeinstallprompt`
+que Chrome envoie quand une application est installable. Sans ce traitement,
+Chrome ne propose pas la vraie installation ; il restait bloqué.
+
+**Correction** (`splash.js`, `app.html`, `app.js`) :
+- `beforeinstallprompt` est maintenant intercepté et mémorisé.
+- Un bandeau « Installer » apparaît en bas de l'écran sur téléphone.
+- Une ligne « Installer l'application » apparaît dans Mon profil.
+- Après installation, `appinstalled` masque ces deux éléments.
+- Sur iPhone (Safari ne permet pas l'installation automatique), une notice
+  explique le chemin : Partager → « Sur l'écran d'accueil ».
+
+### 2. Transfert de données entre deux appareils
+L'application stocke tout **dans le navigateur de l'appareil** (base SQLite
+gardée dans IndexedDB). Un téléphone et un ordinateur ont donc chacun leur
+propre base : rien ne circule entre eux. C'est une limite de conception, pas
+un bug — il faudrait un serveur pour synchroniser en temps réel.
+
+En attendant, un transfert manuel est disponible dans **Mon profil** :
+- *Exporter mes données (.sqlite)* : télécharge un fichier de sauvegarde.
+- *Importer une sauvegarde* : remplace les données de l'appareil par le
+  fichier choisi, après confirmation explicite.
+
+L'import vérifie que le fichier est bien une base SQLite de l'application
+(en-tête `SQLite format 3`, tables `users` et `reports` présentes) et refuse
+tout le reste avec un message clair, plutôt que de casser les données.
+
+### 3. Barre du bas trop chargée (super admin)
+Sept boutons dans une barre de téléphone étaient illisibles et tronqués.
+La barre affiche maintenant les **4 premiers** boutons plus un bouton
+**« ⋯ »** aligné verticalement. Un appui sur « ⋯ » ouvre une feuille qui
+monte depuis le bas de l'écran et contient les pages restantes.
+Le bouton « ⋯ » s'allume quand la page courante est dans la feuille.
+Sur ordinateur, la barre latérale continue d'afficher **toutes** les pages.
+
+---
+
 ## Version 4 — décembre 2026
 
 Cette version corrige des bugs bloquants, sécurise l'authentification et
