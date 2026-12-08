@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#e20010" />
+  <title>Halid Shop — Connexion</title>
+  <link rel="manifest" href="manifest.json" />
+  <!-- Icônes : onglet du navigateur, écran d'accueil, PWA (logos du propriétaire) -->
+  <link rel="icon" href="image/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="image/icon-32.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="image/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="image/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Halid Shop" />
+
+  <!-- Bootstrap 5 + Font Awesome -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+  <link rel="stylesheet" href="styles.css" />
+
+  <style>
+    :root {
+      --primary: #e20010;
+      --primary-dark: #b8000d;
+      --primary-light: #ff3344;
+      --bg: #f8f9fb;
+      --text: #1a1a1a;
+      --muted: #6b7280;
+    }
+
+    * { -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      height: 100%;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      overflow-x: hidden;
+    }
+
+    /* ====== FOND ANIMÉ ====== */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background:
+        radial-gradient(circle at 15% 20%, rgba(226,0,16,0.08) 0%, transparent 40%),
+        radial-gradient(circle at 85% 80%, rgba(226,0,16,0.06) 0%, transparent 45%);
+      z-index: 0;
+      pointer-events: none;
+    }
+
+    /* ====== LAYOUT ====== */
+    .login-wrapper {
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      position: relative;
+      z-index: 1;
+    }
+
+    /* ====== CARTE LOGIN ====== */
+    .login-card {
+      width: 100%;
+      max-width: 420px;
+      background: #fff;
+      border-radius: 20px;
+      box-shadow:
+        0 4px 6px rgba(0,0,0,0.03),
+        0 20px 50px rgba(0,0,0,0.10);
+      padding: 40px 32px 32px;
+      animation: cardIn 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+      border: 1px solid rgba(0,0,0,0.04);
+    }
+
+    @keyframes cardIn {
+      from { opacity: 0; transform: translateY(24px) scale(0.98); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    /* ====== LOGO ====== */
+    .logo-block {
+      text-align: center;
+      margin-bottom: 28px;
+    }
+    .logo-block img {
+      width: 84px;
+      height: 84px;
+      object-fit: contain;
+      margin-bottom: 14px;
+      filter: drop-shadow(0 4px 12px rgba(226,0,16,0.15));
+    }
+    /* Icône carrée puis logotype horizontal */
+    .logo-block .login-mark { width: 76px; height: 76px; display: block; margin: 0 auto 12px; filter: drop-shadow(0 6px 16px rgba(226,0,16,0.22)); }
+    .logo-block .login-wordmark { width: 190px; height: auto; display: block; margin: 0 auto 8px; }
+    .logo-block h1 {
+      font-size: 1.5rem;
+      font-weight: 800;
+      color: var(--primary);
+      margin: 0 0 4px;
+      letter-spacing: -0.5px;
+    }
+    .logo-block p {
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin: 0;
+    }
+
+    /* ====== CHAMPS ====== */
+    .form-label {
+      font-weight: 600;
+      font-size: 0.85rem;
+      color: #374151;
+      margin-bottom: 6px;
+    }
+
+    .input-icon-wrap {
+      position: relative;
+    }
+    .input-icon-wrap > i.left-icon {
+      position: absolute;
+      left: 14px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: #9ca3af;
+      font-size: 0.95rem;
+      pointer-events: none;
+      z-index: 2;
+    }
+    .form-control {
+      height: 50px;
+      padding: 0 44px 0 42px;
+      border: 1.5px solid #e5e7eb;
+      border-radius: 12px;
+      font-size: 0.95rem;
+      background: #fafbfc;
+      transition: all 0.2s ease;
+    }
+    .form-control:focus {
+      border-color: var(--primary);
+      background: #fff;
+      box-shadow: 0 0 0 4px rgba(226,0,16,0.1);
+    }
+    .form-control::placeholder {
+      color: #9ca3af;
+    }
+
+    .toggle-password {
+      position: absolute;
+      right: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: none;
+      border: none;
+      color: #9ca3af;
+      font-size: 1rem;
+      cursor: pointer;
+      padding: 4px;
+      z-index: 2;
+    }
+    .toggle-password:hover { color: var(--primary); }
+
+    /* ====== BOUTON ====== */
+    .btn-login {
+      height: 52px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+      border: none;
+      color: #fff;
+      font-weight: 700;
+      font-size: 1rem;
+      letter-spacing: 0.3px;
+      box-shadow: 0 8px 24px rgba(226,0,16,0.25);
+      transition: all 0.25s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .btn-login:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow: 0 12px 28px rgba(226,0,16,0.35);
+      background: linear-gradient(135deg, var(--primary-light) 0%, var(--primary) 100%);
+      color: #fff;
+    }
+    .btn-login:active:not(:disabled) { transform: translateY(0); }
+    .btn-login:disabled { opacity: 0.75; cursor: not-allowed; }
+
+    /* ====== ALERTE ERREUR ====== */
+    .alert-error {
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #b91c1c;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 0.85rem;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 16px;
+      animation: shake 0.4s;
+    }
+    .alert-error.show { display: flex; }
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-6px); }
+      75% { transform: translateX(6px); }
+    }
+
+    /* ====== FOOTER ====== */
+    .login-footer {
+      text-align: center;
+      margin-top: 24px;
+      color: var(--muted);
+      font-size: 0.75rem;
+    }
+    .login-footer i { color: var(--primary); }
+
+    /* ====== ÉCRAN CHANGEMENT MOT DE PASSE (1ère connexion) ====== */
+    .change-pwd-screen {
+      display: none;
+    }
+    .change-pwd-screen.active {
+      display: block;
+    }
+    .pwd-rules {
+      background: #f0f9ff;
+      border-left: 3px solid #0ea5e9;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 0.8rem;
+      color: #0369a1;
+      margin-bottom: 16px;
+    }
+    .pwd-rules li { margin-bottom: 2px; }
+
+    /* ====== BANDEAU OFFLINE ====== */
+    .offline-banner {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: #1f2937;
+      color: #fbbf24;
+      text-align: center;
+      padding: 8px;
+      font-size: 0.8rem;
+      z-index: 9999;
+      transform: translateY(100%);
+      transition: transform 0.3s;
+    }
+    .offline-banner.show { transform: translateY(0); }
+
+    /* ====== TOAST ====== */
+    .toast-container {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      z-index: 10000;
+    }
+
+    /* ====== LOADER SPINNER ====== */
+    .spinner-inline {
+      width: 18px;
+      height: 18px;
+      border: 2px solid rgba(255,255,255,0.4);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ====== RESPONSIVE ====== */
+    @media (max-width: 480px) {
+      .login-card { padding: 32px 22px 26px; border-radius: 18px; }
+      .logo-block .login-mark { width: 64px; height: 64px; }
+      .logo-block .login-wordmark { width: 165px; }
+      .logo-block h1 { font-size: 1.35rem; }
+    }
+
+    @media (min-width: 768px) {
+      .login-card { padding: 48px 44px 40px; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ===== SPLASH SCREEN ===== -->
+<div class="splash" id="splash" role="status" aria-label="Chargement de Halid Shop">
+  <div class="sp-mark"><img src="image/logo-mark-blanc.png" alt="Halid Shop"></div>
+  <h1>Halid Shop</h1>
+  <p>Gestion des boutiques Bulongo &amp; Mutwanga</p>
+  <div class="sp-bar"><i></i></div>
+  <div class="sp-foot">Chargement des données…</div>
+</div>
+
+  <!-- ===== ÉCRAN LOGIN ===== -->
+  <div class="login-wrapper">
+    <div class="login-card">
+
+      <!-- Logo -->
+      <div class="logo-block">
+        <img src="image/logo-mark.png" alt="Halid Shop" class="login-mark" />
+        <img src="image/logo-texte.png" alt="HALiDI Shop" class="login-wordmark" />
+        <p>Espace de gestion sécurisé</p>
+      </div>
+
+      <!-- Formulaire LOGIN -->
+      <form id="loginForm" class="login-form" autocomplete="on" novalidate>
+        <div class="alert-error" id="loginError">
+          <i class="fas fa-exclamation-circle"></i>
+          <span id="loginErrorText"></span>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label" for="username">Identifiant</label>
+          <div class="input-icon-wrap">
+            <i class="fas fa-user left-icon"></i>
+            <input
+              type="text"
+              id="username"
+              class="form-control"
+              placeholder="Votre identifiant"
+              autocomplete="username"
+              required
+              autofocus
+            />
+          </div>
+        </div>
+
+        <div class="mb-4">
+          <label class="form-label" for="password">Mot de passe</label>
+          <div class="input-icon-wrap">
+            <i class="fas fa-lock left-icon"></i>
+            <input
+              type="password"
+              id="password"
+              class="form-control"
+              placeholder="Votre mot de passe"
+              autocomplete="current-password"
+              required
+            />
+            <button type="button" class="toggle-password" id="togglePwd" aria-label="Afficher le mot de passe">
+              <i class="fas fa-eye"></i>
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-login w-100" id="loginBtn">
+          <i class="fas fa-sign-in-alt"></i>
+          <span id="loginBtnText">Se connecter</span>
+        </button>
+      </form>
+
+      <!-- Formulaire CHANGEMENT MOT DE PASSE (1ère connexion) -->
+      <form id="changePwdForm" class="change-pwd-screen" novalidate>
+        <div class="alert-error" id="changeError">
+          <i class="fas fa-exclamation-circle"></i>
+          <span id="changeErrorText"></span>
+        </div>
+
+        <div style="text-align:center;margin-bottom:18px;">
+          <i class="fas fa-shield-alt" style="font-size:2.2rem;color:var(--primary);"></i>
+          <h2 style="font-size:1.15rem;font-weight:700;margin-top:10px;color:var(--text);">Première connexion</h2>
+          <p style="font-size:0.85rem;color:var(--muted);margin:0;">Veuillez définir un nouveau mot de passe sécurisé</p>
+        </div>
+
+        <ul class="pwd-rules">
+          <li>Au moins <strong>6 caractères</strong></li>
+          <li>Ne doit pas être identique au mot de passe temporaire</li>
+        </ul>
+
+        <div class="mb-3">
+          <label class="form-label" for="newPwd">Nouveau mot de passe</label>
+          <div class="input-icon-wrap">
+            <i class="fas fa-key left-icon"></i>
+            <input type="password" id="newPwd" class="form-control" placeholder="Nouveau mot de passe" required />
+          </div>
+        </div>
+
+        <div class="mb-4">
+          <label class="form-label" for="confirmPwd">Confirmer le mot de passe</label>
+          <div class="input-icon-wrap">
+            <i class="fas fa-check-double left-icon"></i>
+            <input type="password" id="confirmPwd" class="form-control" placeholder="Confirmer" required />
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-login w-100" id="changePwdBtn">
+          <i class="fas fa-save"></i>
+          <span id="changePwdBtnText">Enregistrer et continuer</span>
+        </button>
+      </form>
+
+      <!-- Footer -->
+      <div class="login-footer">
+        <i class="fas fa-lock"></i> Connexion sécurisée &nbsp;•&nbsp; Halid Shop © <span id="year"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bandeau offline -->
+  <div class="offline-banner" id="offlineBanner">
+    <i class="fas fa-wifi"></i> Vous êtes hors ligne — L'application continue de fonctionner
+  </div>
+
+  <!-- Toasts -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <!-- Scripts (SQL.js est chargé dynamiquement depuis le CDN dans db.js) -->
+  <script src="splash.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
+  <script src="db.js"></script>
+  <script>
+  /* =========================================================
+     LOGIN PAGE — index.html
+     ========================================================= */
+  (function () {
+    'use strict';
+
+    const $ = (id) => document.getElementById(id);
+
+    /* ---------- SESSION ---------- */
+    const SESSION_KEY = 'halidShopCurrentUser';
+
+    function getSession() {
+      try { return JSON.parse(localStorage.getItem(SESSION_KEY)); }
+      catch { return null; }
+    }
+    function setSession(user) {
+      localStorage.setItem(SESSION_KEY, JSON.stringify({
+        id: user.id,
+        username: user.username,
+        full_name: user.full_name,
+        role: user.role,
+        shop: user.shop || 'bulongo',
+        at: Date.now()
+      }));
+    }
+    function redirectByRole(role) {
+      if (role === 'admin_supreme' || role === 'admin') {
+        window.location.href = 'app.html';
+      } else {
+        window.location.href = 'worker.html';
+      }
+    }
+
+    /* ---------- UI HELPERS ---------- */
+    function showError(elId, textId, msg) {
+      const el = $(elId);
+      $(textId).textContent = msg;
+      el.classList.add('show');
+      el.animate(
+        [{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(0)' }],
+        { duration: 350 }
+      );
+    }
+    function hideError(elId) { $(elId).classList.remove('show'); }
+
+    /* Sécurité : le message peut contenir un nom saisi par un utilisateur
+       (ex. « Bienvenue, <img onerror=…> »). On l'insère donc en texte,
+       jamais en HTML — sinon c'est une XSS stockée. */
+    function toast(msg, type = 'success') {
+      const t = document.createElement('div');
+      t.className = `alert alert-${type} shadow-sm mb-2`;
+      t.style.cssText = 'min-width:260px;border-radius:12px;font-size:.9rem;';
+      const icon = document.createElement('i');
+      icon.className = `fas fa-${type === 'success' ? 'check-circle' : 'exclamation-circle'} me-2`;
+      t.appendChild(icon);
+      t.appendChild(document.createTextNode(String(msg)));
+      $('toastContainer').appendChild(t);
+      setTimeout(() => t.remove(), 3500);
+    }
+
+    function setLoading(btnId, textId, isLoading, loadingText = 'Vérification…') {
+      const btn = $(btnId), txt = $(textId);
+      if (isLoading) {
+        btn.disabled = true;
+        btn.dataset.orig = txt.textContent;
+        txt.textContent = loadingText;
+        btn.querySelector('i').className = 'spinner-inline';
+      } else {
+        btn.disabled = false;
+        txt.textContent = btn.dataset.orig || txt.textContent;
+        btn.querySelector('i').className = btnId === 'loginBtn' ? 'fas fa-sign-in-alt' : 'fas fa-save';
+      }
+    }
+
+    /* ---------- TOGGLE PASSWORD ---------- */
+    $('togglePwd').addEventListener('click', () => {
+      const p = $('password');
+      const i = $('togglePwd').querySelector('i');
+      if (p.type === 'password') {
+        p.type = 'text';
+        i.className = 'fas fa-eye-slash';
+      } else {
+        p.type = 'password';
+        i.className = 'fas fa-eye';
+      }
+    });
+
+    /* ---------- BOOT ---------- */
+    let pendingUser = null;
+
+    async function boot() {
+      $('year').textContent = new Date().getFullYear();
+
+      const s = getSession();
+      if (s && s.role) {
+        redirectByRole(s.role);
+        return;
+      }
+
+      try {
+        await HalidDB.init();
+      } catch (e) {
+        console.error("Erreur DB au démarrage :", e);
+        showError('loginError', 'loginErrorText', 'Impossible d\'initialiser la base de données. Vérifiez votre connexion internet pour le premier lancement.');
+        if (window.HalidSplash) window.HalidSplash.ready();
+        return;
+      }
+
+      const updateOnline = () => {
+        $('offlineBanner').classList.toggle('show', !navigator.onLine);
+      };
+      window.addEventListener('online', updateOnline);
+      window.addEventListener('offline', updateOnline);
+      updateOnline();
+    }
+
+    /* La base est prête (ou une session existe) : on retire le splash. */
+    if (window.HalidSplash) window.HalidSplash.ready();
+
+    /* ---------- LOGIN SUBMIT ---------- */
+    $('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      hideError('loginError');
+
+      const username = $('username').value.trim();
+      const password = $('password').value;
+
+      if (!username || !password) {
+        showError('loginError', 'loginErrorText', 'Veuillez remplir tous les champs.');
+        return;
+      }
+
+      setLoading('loginBtn', 'loginBtnText', true);
+
+      try {
+        const res = await HalidDB.authLogin(username, password);
+
+        if (!res.ok) {
+          showError('loginError', 'loginErrorText', res.error);
+          setLoading('loginBtn', 'loginBtnText', false);
+          return;
+        }
+
+        if (res.user.must_change_password === 1) {
+          pendingUser = res.user;
+          $('loginForm').style.display = 'none';
+          $('changePwdForm').classList.add('active');
+          $('changePwdForm').style.display = 'block';
+          setLoading('loginBtn', 'loginBtnText', false);
+          $('newPwd').focus();
+          return;
+        }
+
+        setSession(res.user);
+        toast(`Bienvenue, ${res.user.full_name} !`);
+        setTimeout(() => redirectByRole(res.user.role), 400);
+
+      } catch (err) {
+        console.error("Erreur login :", err);
+        showError('loginError', 'loginErrorText', 'Erreur: ' + (err.message || 'Problème de connexion.'));
+        setLoading('loginBtn', 'loginBtnText', false);
+      }
+    });
+
+    /* ---------- CHANGE PASSWORD SUBMIT (1ère connexion) ---------- */
+    $('changePwdForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      hideError('changeError');
+
+      const p1 = $('newPwd').value;
+      const p2 = $('confirmPwd').value;
+
+      if (!p1 || !p2) {
+        showError('changeError', 'changeErrorText', 'Veuillez remplir les deux champs.');
+        return;
+      }
+      if (p1.length < 6) {
+        showError('changeError', 'changeErrorText', 'Le mot de passe doit contenir au moins 6 caractères.');
+        return;
+      }
+      if (p1 !== p2) {
+        showError('changeError', 'changeErrorText', 'Les mots de passe ne correspondent pas.');
+        return;
+      }
+      if (!pendingUser) {
+        showError('changeError', 'changeErrorText', 'Session expirée. Reconnectez-vous.');
+        return;
+      }
+
+      setLoading('changePwdBtn', 'changePwdBtnText', true, 'Enregistrement…');
+
+      try {
+        await HalidDB.authChangePassword(pendingUser.id, p1);
+        pendingUser.must_change_password = 0;
+        setSession(pendingUser);
+        toast('Mot de passe mis à jour !');
+        setTimeout(() => redirectByRole(pendingUser.role), 500);
+      } catch (err) {
+        console.error("Erreur changement mdp :", err);
+        showError('changeError', 'changeErrorText', 'Erreur: ' + (err.message || 'Problème lors de la mise à jour.'));
+        setLoading('changePwdBtn', 'changePwdBtnText', false);
+      }
+    });
+
+    document.addEventListener('DOMContentLoaded', boot);
+
+  })();
+  </script>
+
+  <!-- Bootstrap JS -->
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

@@ -1,0 +1,322 @@
+# Journal des modifications
+
+## Version 4 — décembre 2026
+
+Cette version corrige des bugs bloquants, sécurise l'authentification et
+ajoute les fonctionnalités demandées : boutiques, transferts d'unités,
+caisse/finance, notifications et PDF.
+
+---
+
+## 1. Bugs corrigés (bloquants ou à risque)
+
+### `db.js` — les index empêchaient le démarrage sur une ancienne base
+Les index `idx_reports_shop` / `idx_reports_date` étaient déclarés dans le
+script de création initial. Or `CREATE TABLE IF NOT EXISTS` ne modifie pas une
+table existante : sur une base de l'ancienne version, la colonne `shop`
+n'existait pas encore et la création de l'index levait
+`no such column: shop`, ce qui **empêchait complètement l'application de
+démarrer** après mise à jour.
+→ Les index sont désormais créés dans `migrateSchema()`, après l'ajout des
+colonnes manquantes.
+
+### `db.js` — `cancel` : `new Notification()` non qualifié
+`notify()` testait `window.Notification` mais instançait `new Notification(...)`
+via la variable globale, ce qui échoue si l'environnement ne l'expose pas.
+→ Utilise maintenant une référence locale `const N = window.Notification`.
+
+### `index.html` — faille XSS stockée
+Le toast de bienvenue injectait `full_name` via `innerHTML` :
+`t.innerHTML = ...${msg}`. Un utilisateur pouvait nommer un compte
+`<img src=x onerror=...>` et exécuter du code chez l'administrateur.
+→ Le message est maintenant inséré avec `document.createTextNode()`.
+
+### `db.js` — mot de passe par défaut jamais renouvelé
+Le compte `TABARROW RUBAN` était créé avec `must_change_password = 0`,
+donc le mot de passe présent en clair dans le code restait valide
+indéfiniment.
+→ Créé avec `must_change_password = 1`, changement imposé à la 1ère connexion.
+
+### `sw.js` — fichiers manquants et cache périmé
+La liste de cache référençait `guest.html` (inexistant), `image/logorouge.jpg`
+et `image/icon-192.png` (absents), et ne contenait aucun des nouveaux fichiers.
+→ Liste mise à jour, version de cache incrémentée (`v5`), chaque fichier mis en
+cache indépendamment pour qu'un fichier absent ne bloque plus l'installation.
+
+### `manifest.json` — fichier vide (0 octet)
+Le manifeste était vide, donc l'application ne pouvait **pas** être installée
+comme PWA.
+→ Manifeste complet + icônes 192/512/maskable générées.
+
+### `report-wizard.js` — PDF jamais réellement produit
+`sw.js` mettait `jspdf` en cache, mais aucun fichier ne le chargeait et aucune
+ligne de code n'appelait jsPDF. La fonctionnalité PDF n'existait pas.
+→ Nouveau module `pdf.js` + chargement de jsPDF dans `app.html` et `worker.html`.
+
+### Caractères invalides dans les PDF
+`toLocaleString('fr-FR')` produit des espaces insécables fines, et le code
+utilisait `−` (U+2212) et `→` (U+2192). Les polices standard de jsPDF ne les
+gèrent pas : les montants s'affichaient `250 /000`, le signe moins devenait
+`"`, la flèche devenait `!'`.
+→ Normalisation systématique dans `pdf.js`.
+
+---
+
+## 2. Sécurité de l'authentification
+
+| Avant | Après |
+|---|---|
+| SHA-256 simple, sel **fixe** identique pour tous | PBKDF2-SHA256, 150 000 itérations, **sel aléatoire par utilisateur** |
+| Format stocké : hash seul | Format `v4$<sel>$<hash>` |
+| — | Migration silencieuse des anciens hash au premier login réussi |
+
+Les anciens comptes continuent de fonctionner : `verifyPassword()` détecte
+l'ancien format, valide, puis réécrit le hash au nouveau format.
+
+### `detail()` — absence de contrôle d'accès
+`ReportWizard.detail(id)` charge un rapport par son identifiant sans vérifier
+que l'utilisateur a le droit de le voir. Un travailleur pouvait donc ouvrir un
+rapport d'une autre boutique en modifiant l'identifiant.
+**→ Signalé, non corrigé** (voir « Reste à faire »).
+
+---
+
+## 3. Fonctionnalités ajoutées
+
+### Boutiques (Bulongo / Mutwanga)
+- Colonne `shop` sur `users` et `reports` (avec contrainte `CHECK`).
+- Sélection obligatoire de la boutique à la création d'un compte.
+- Filtre par boutique sur les rapports et sur la caisse.
+- Tous les comptes/rapports existants sont rattachés à `bulongo` par défaut
+  lors de la migration (aucune perte de données).
+
+### Transferts d'unités
+Nouvelle table `transfers` : boutique source, destination, type d'unité,
+quantité, valeur unitaire, date et justification. Remplace la note libre dans
+« Observation » par une donnée structurée, comptabilisée et imprimée dans le PDF.
+
+### Finance / Caisse
+Nouvelle table `cash_movements` (mouvements immuables pour la traçabilité) :
+- **Entrées :** ventes, Airtel Money, rentrée depuis une autre boutique.
+- **Sorties :** personnel, **actionnaires (patron)**, approvisionnement,
+  transport, loyer, divers.
+- Motif obligatoire, référence facultative, solde FCFA/USD, répartition par
+  catégorie, filtre par boutique et par période.
+
+### Notifications
+La table existait mais n'était jamais utilisée. Désormais :
+- une notification est créée à chaque **rapport**, **sortie/entrée de caisse**
+  et **transfert** ;
+- compteur de non-lues dans les deux navigations ;
+- page dédiée, marquage lu/non-lu individuel ou global ;
+- notification système du navigateur si la permission est accordée.
+
+### PDF
+`pdf.js` propose trois points d'entrée :
+- `ShopPDF.period({...})` — journalier, hebdomadaire ou période libre ;
+- `ShopPDF.daily({...})` — raccourci journalier ;
+- `ShopPDF.list({...})` — liste tabulaire de rapports.
+
+Chaque PDF contient : en-tête boutique, auteur, période, synthèse caisse,
+mouvements, transferts, rapports saisis, bloc de validation et pagination.
+Boutons **Voir** et **Télécharger** sur chaque ligne de rapport.
+
+### Navigation responsive (demande principale)
+- Téléphone : barre du bas, inchangée.
+- Ordinateur (≥ 992 px) : **barre latérale**, la barre du bas est masquée.
+- Une seule source de vérité (`buildNav()` dans `app.js`) alimente les deux
+  menus, qui restent donc synchronisés.
+- Contenu élargi sur grand écran (max 1120 px au lieu de 760 px).
+
+### Permissions
+Ajout de `generate_pdf` (générer/télécharger les PDF) et `manage_finance`
+(caisse et transferts), comme demandé.
+
+---
+
+## 4. Améliorations diverses
+
+- `styles.css` extrait les styles dupliqués de `app.html` et `worker.html`.
+- Suppression de `maximum-scale=1, user-scalable=no` (accessibilité : bloquait
+  le zoom).
+- Bouton **Sauvegarder la base (.sqlite)** dans le profil.
+- `dbRun` non attendu corrigé en `dbRunAndSave` sur les chemins d'écriture
+  critiques (login, mot de passe).
+
+---
+
+## 5. Reste à faire (non traité dans cette version)
+
+| Sujet | Fichier | Pourquoi |
+|---|---|---|
+| Contrôle d'accès dans `detail()` | `report-wizard.js` | Un utilisateur peut ouvrir un rapport qui n'est pas le sien en changeant l'identifiant. |
+| Précision monétaire | `report-wizard.js` | Les montants sont en flottants (`0.1 + 0.2`). Pour de la comptabilité, stocker des entiers en centimes. |
+| `num('1,500')` → `1.5` | `report-wizard.js` | Une saisie avec séparateur de milliers est mal interprétée. |
+| Tests automatisés | — | Aucun test dans le dépôt. Les vérifications faites ici étaient manuelles. |
+| Synchronisation multi-appareils | — | Les données restent locales au navigateur. Un backend serait nécessaire. |
+| `dbRun` non attendu | `db.js` | Reste utilisé ailleurs ; une écriture perdue est possible si l'onglet ferme aussitôt. |
+
+---
+
+## Version 5 — décembre 2026
+
+### 1. Identité visuelle & logos (nouveau)
+
+Un jeu d'images complet remplace les fichiers manquants
+(`image/logorouge.jpg` et `icon-192.png` n'existaient pas : le logo était
+invisible partout).
+
+| Emplacement | Fichier utilisé |
+|---|---|
+| Onglet du navigateur | `image/favicon.ico` (+ `icon-32.png`, `icon-192.png`) |
+| Écran d'accueil iOS | `image/apple-touch-icon.png` |
+| Icône installée Android/Chrome | `icon-192`, `icon-512`, `icon-maskable-*` |
+| Barre d'en-tête (mobile) | `image/logo-horizontal-blanc.png` |
+| Barre latérale (bureau) | `image/logo-mark.png` |
+| Écran de connexion | `image/logo-mark.png` + `image/logo-horizontal.png` |
+| Splash screen | `image/logo-mark.png` |
+
+Le manifeste déclare désormais **12 icônes** (dont 2 « maskable » pour Android)
+et 2 raccourcis d'application.
+
+### 2. Splash screen (nouveau)
+
+`styles.css` + `splash.js` + un bloc `#splash` dans les trois pages.
+
+- Logo, nom, sous-titre et barre de progression sur fond rouge.
+- Disparaît dès que la base est prête (`HalidSplash.ready()`).
+- **Filet de sécurité à 12 s** : l'utilisateur ne peut jamais rester bloqué
+  sur un écran de chargement figé.
+- `splash.js` est volontairement défensif : si `matchMedia`, `serviceWorker` ou
+  `navigator` sont indisponibles, rien ne plante et le splash se ferme quand même.
+
+### 3. Comportement « vraie application » (nouveau)
+
+Comme demandé (référence Facebook), l'application installée s'ouvre **sans la
+barre d'adresse du navigateur** :
+
+- `manifest.json` : `"display": "standalone"`, plus `display_override`.
+- `splash.js` détecte le mode application (`display-mode: standalone` ou
+  `navigator.standalone` sur iOS) et ajoute la classe `pwa-standalone`.
+- `styles.css` : en mode autonome, le « rebond » élastique est désactivé,
+  la sélection de texte est bloquée hors champs de saisie, et les zones
+  d'encoche (`safe-area-inset`) sont respectées.
+
+> À installer : Android/Chrome → menu ⋮ → « Installer l'application ».
+> iOS/Safari → Partager → « Sur l'écran d'accueil ».
+> Une fois installée, l'icône « H » apparaît et l'ouverture est plein écran.
+> **C'est le navigateur qui décide** : sans installation, la barre d'adresse
+> reste visible — aucune page web ne peut la masquer.
+
+### 4. Paiements du personnel et des actionnaires traçables (nouveau)
+
+C'était le manque principal du module finance. Chaque sortie d'argent vers une
+personne est maintenant **nominative** :
+
+- Nouvelles colonnes `beneficiary_type`, `beneficiary_name`,
+  `beneficiary_user_id` dans `cash_movements`.
+- Catégories concernées : `personnel`, `actionnaires`, `prime`, `avance`.
+- **Le bénéficiaire est obligatoire** : `addCashMovement()` lève une erreur si
+  le nom manque. Impossible d'enregistrer un salaire sans dire à qui.
+- Champ avec **auto-complétion** : noms du personnel de la boutique pour un
+  salaire, actionnaires déjà payés pour un dividende.
+- Nouvelle fonction `paymentsByBeneficiary()` : total par personne et par
+  catégorie sur une période.
+- Le PDF contient une section **« Paiements au personnel et aux actionnaires »**.
+- La notification nomme le bénéficiaire (`… → Jean Mukendi : 60 000 FCFA`).
+
+### 5. Manquants et pertes (nouveau)
+
+Nouvelle table `shortages` et nouvelle section **Manquants & pertes**.
+
+- Type : unités manquantes, argent manquant, manquant Airtel Money.
+- Champs : quantité **ou** montant selon le type, cause (vol, erreur de saisie,
+  casse, perte, non justifié, inconnu), responsable, date.
+- **La justification est obligatoire** et la quantité/le montant doivent être
+  supérieurs à 0 — sinon l'enregistrement est refusé.
+- Indicateurs : total unités manquantes, total FCFA, total USD, nombre de
+  déclarations.
+- Notification automatique + section dédiée dans le PDF.
+
+### 6. Corrections apportées en cours de route
+
+- `splash.js` : `matchMedia` non protégé pouvait empêcher la fermeture du
+  splash. Toutes les API navigateur sont désormais entourées de `try/catch`.
+- `index.html` : toast XSS déjà corrigé en v4 ; le logo de connexion utilisait
+  encore le fichier supprimé `logorouge.png`.
+- `sw.js` : version de cache `v6`, nouveaux fichiers ajoutés, aucune référence
+  morte.
+
+### 7. Tests exécutés
+
+| Suite | Résultat |
+|---|---|
+| Logique caisse / bénéficiaires / manquants | 22/22 |
+| Migration d'une base v3 | 15/15 |
+| Génération PDF (2 pages, sections ajoutées) | OK |
+| Syntaxe de tous les JS, ids HTML, images référencées | OK |
+
+**Non testé :** rendu visuel réel — le téléchargement d'un navigateur headless
+est bloqué dans cet environnement. Le CSS a été vérifié statiquement.
+
+---
+
+## Version 6 — logos du propriétaire
+
+### Ce qui change
+
+Les logos générés précédemment ont été **supprimés**. L'application utilise
+maintenant **uniquement** les deux fichiers fournis par le propriétaire :
+
+| Fichier source | Contenu | Usage |
+|---|---|---|
+| `image/logorouge.jpg` | logo blanc sur fond rouge `#E20010` (3508×3508) | icônes d'application, logo sur fond rouge |
+| `image/logoblanche.jpg` | logo rouge sur fond blanc (3508×3508) | monogramme, favicon, logo sur fond clair |
+
+Aucun visuel n'est dessiné : tout est recadré, détouré et redimensionné à
+partir de ces deux fichiers.
+
+### Images dérivées (générées par `tools/build-images.py`)
+
+| Fichier | Source | Emplacement |
+|---|---|---|
+| `icon-48…512.png`, `apple-touch-icon.png` | ton fichier rouge, redimensionné | icône installée sur téléphone |
+| `icon-maskable-192/512.png` | ton fichier rouge sur fond rouge, logo réduit à 74 % | icône Android (zone de sécurité) |
+| `favicon.ico`, `favicon-16/32/48/64.png`, `icon-32.png` | glyphe de gauche de `logoblanche` | onglet du navigateur |
+| `logo-mark.png` | monogramme, encre rouge | barre latérale, login |
+| `logo-mark-blanc.png` | monogramme, encre blanche | splash screen |
+| `logo-complet-blanc.png` | logo + texte, encre blanche | en-tête mobile |
+| `logo-texte.png` | « HALiDI Shop » seul, encre rouge | écran de connexion |
+| `logo-pdf.png` (340×160, 14 Ko) | monogramme blanc compressé | en-tête des PDF |
+
+### Détourage
+
+Les fonds étant unis (rouge ou blanc), le détourage se fait par distance de
+couleur avec une rampe douce, ce qui conserve l'anticrénelage et évite les
+bords crénelés.
+
+### Pourquoi un glyphe pour le favicon
+
+À 16 px, le monogramme complet devient illisible (le « S » et le « H »
+fusionnent). Le glyphe de gauche, seul, reste identifiable. C'est toujours
+**ton logo**, simplement recadré.
+
+### Script reproductible
+
+`tools/build-images.py` régénère toutes les images depuis les deux sources.
+Si un logo change, il suffit de remplacer le fichier dans `image/` et de lancer :
+
+```bash
+python3 tools/build-images.py
+```
+
+### Corrections liées
+
+- **PDF : 15 Mo → 229 Ko.** Le logo était inséré sans compression
+  (PNG 2837 px). Un dérivé 340×160 est désormais utilisé.
+- **PDF : chevauchement du logo et du nom de boutique.** L'en-tête a été
+  restructurée : logo à gauche, boutique dessous, bande rouge portée à 34 mm.
+- **Splash :** le logo blanc était posé sur une pastille blanche (invisible).
+  La pastille est maintenant translucide.
+- **Service worker** : version `v7`, références d'images mises à jour.
+- **Manifeste** : couleurs alignées sur ton rouge `#E20010`, 12 icônes.

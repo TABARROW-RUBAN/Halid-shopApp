@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Halid Shop — aperçu navigation</title>
+<style>
+  body{margin:0;background:#e9ecf3;font-family:'Segoe UI',system-ui,sans-serif;color:#1c2434;padding:26px}
+  h1{font-size:1.2rem;margin:0 0 4px}
+  p.sub{color:#6b7280;margin:0 0 22px;font-size:.88rem}
+  .row{display:flex;gap:26px;flex-wrap:wrap;align-items:flex-start}
+  .label{font-weight:800;font-size:.78rem;text-transform:uppercase;letter-spacing:.6px;color:#6b7280;margin-bottom:8px}
+  .card{background:#fff;border-radius:12px;box-shadow:0 4px 20px rgba(20,30,60,.12);overflow:hidden;position:relative}
+  /* --- téléphone --- */
+  .phone{width:300px;height:600px}
+  .phone .inner{padding-bottom:60px;height:100%;box-sizing:border-box;overflow:hidden}
+  .phone .nav{position:absolute;bottom:0;left:0;right:0;height:58px;display:flex;background:#fff;border-top:1px solid #e6e8ee}
+  .phone .nav div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:.6rem;font-weight:700;color:#8b93a3}
+  .phone .nav div.on{color:#ed1c24;position:relative}
+  .phone .nav div.on::after{content:'';position:absolute;bottom:3px;width:26px;height:3px;border-radius:3px;background:#ed1c24}
+  .phone .nav i{font-size:1rem}
+  /* --- bureau --- */
+  .desk{width:640px;height:600px;display:flex}
+  .desk .side{width:200px;background:#fff;border-right:1px solid #e6e8ee;padding:14px 10px;flex:none}
+  .desk .side .brand{display:flex;align-items:center;gap:8px;font-weight:800;color:#ed1c24;font-size:.9rem;padding:2px 8px 14px}
+  .desk .side .brand img{height:24px}
+  .desk .side .sec{font-size:.58rem;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:#9aa3b2;padding:10px 8px 5px}
+  .desk .side .item{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;font-size:.78rem;font-weight:700;color:#495468}
+  .desk .side .item i{width:18px;font-size:.85rem;color:#8b93a3}
+  .desk .side .item.on{background:#fdeff0;color:#ed1c24}
+  .desk .side .item.on i{color:#ed1c24}
+  .desk .body{flex:1;display:flex;flex-direction:column;overflow:hidden}
+  .desk .top{background:#fff;color:#1c2434;border-bottom:1px solid #e6e8ee;padding:10px 16px;font-weight:800;font-size:.85rem;display:flex;justify-content:space-between;align-items:center}
+  .desk .top .btns{display:flex;gap:6px}
+  .desk .top .b{width:26px;height:26px;border-radius:50%;background:#f1f3f8;display:grid;place-items:center;font-size:.7rem;color:#495468}
+  .desk .content{padding:14px;flex:1;overflow:hidden}
+  .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+  .kpi{background:#fff;border-radius:9px;padding:9px;box-shadow:0 1px 6px rgba(20,30,60,.07)}
+  .kpi b{display:block;font-size:1rem}
+  .kpi span{font-size:.6rem;color:#6b7280}
+  .blk{background:#fff;border-radius:9px;padding:11px;box-shadow:0 1px 6px rgba(20,30,60,.07);margin-bottom:8px}
+  .blk .t{font-weight:800;font-size:.72rem;margin-bottom:6px}
+  .blk .l{height:6px;background:#eef0f4;border-radius:3px;margin:5px 0}
+  .blk .l.w60{width:60%}.blk .l.w80{width:80%}.blk .l.w40{width:40%}
+  .mini{padding:8px;text-align:center;font-size:.55rem;color:#9aa3b2}
+  .note{margin-top:22px;background:#fff;border-left:4px solid #10b981;padding:12px 16px;border-radius:8px;font-size:.83rem;line-height:1.6}
+  .note b{color:#047857}
+</style>
+</head>
+<body>
+<h1>Halid Shop — navigation avant / après</h1>
+<p class="sub">Illustration statique du comportement obtenu : la barre du bas reste réservée au téléphone, la sidebar apparaît à partir de 992 px.</p>
+
+<div class="row">
+  <div>
+    <div class="label">📱 Téléphone (ce que tu avais partout)</div>
+    <div class="card phone">
+      <div class="inner">
+        <div style="background:#e20010;color:#fff;padding:8px 12px;display:flex;justify-content:space-between;align-items:center">
+          <img src="../image/logo-complet-blanc.png" alt="Halid Shop" style="height:26px">
+          <span style="font-size:.7rem">⏻</span>
+        </div>
+        <div style="height:46px;background:#ed1c24"></div>
+        <div style="margin:-34px 10px 0">
+          <div class="kpis" style="grid-template-columns:repeat(3,1fr)">
+            <div class="kpi"><b>0</b><span>Unités</span></div>
+            <div class="kpi"><b>0</b><span>Airtel</span></div>
+            <div class="kpi"><b>0</b><span>Rapports</span></div>
+          </div>
+          <div class="blk"><div class="t">Ventes du jour</div><div class="l w80"></div><div class="l w60"></div></div>
+          <div class="blk"><div class="t">Actions rapides</div><div class="l"></div><div class="l w60"></div></div>
+        </div>
+      </div>
+      <div class="nav">
+        <div class="on"><i>▣</i>Accueil</div>
+        <div><i>▤</i>Rapports</div>
+        <div><i>◍</i>Caisse</div>
+        <div><i>◔</i>Alertes</div>
+        <div><i>◉</i>Profil</div>
+      </div>
+    </div>
+    <p class="mini">Barre du bas conservée ✔</p>
+  </div>
+
+  <div>
+    <div class="label">🖥️ Ordinateur (nouveau)</div>
+    <div class="card desk">
+      <div class="side">
+        <div class="brand"><span style="width:20px;height:20px;background:#ed1c24;border-radius:4px;display:inline-block"></span>Halid Shop</div>
+        <div class="sec">Gestion</div>
+        <div class="item on"><i>▣</i>Tableau de bord</div>
+        <div class="item"><i>▤</i>Rapports</div>
+        <div class="item"><i>◍</i>Finance &amp; Caisse</div>
+        <div class="item"><i>◔</i>Notifications</div>
+        <div class="item"><i>◉</i>Comptes</div>
+        <div class="item"><i>○</i>Mon profil</div>
+        <div style="position:absolute;bottom:14px;left:14px;font-size:.6rem;color:#9aa3b2;font-weight:700">◍ Shop Bulongo</div>
+      </div>
+      <div class="body">
+        <div class="top">
+          <span>Tableau de bord</span>
+          <div class="btns"><div class="b">◔</div><div class="b">◉</div><div class="b">⏻</div></div>
+        </div>
+        <div class="content">
+          <div class="kpis">
+            <div class="kpi"><b>120</b><span>Unités vendues</span></div>
+            <div class="kpi"><b>3</b><span>Rapports Airtel</span></div>
+            <div class="kpi"><b>7</b><span>Rapports du jour</span></div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <div class="blk"><div class="t">Ventes du jour — Bulongo</div><div class="l w80"></div><div class="l w60"></div><div class="l w40"></div></div>
+            <div class="blk"><div class="t">Solde de caisse</div><div class="l w80"></div><div class="l w60"></div><div class="l w40"></div></div>
+          </div>
+          <div class="blk"><div class="t">Derniers mouvements</div><div class="l"></div><div class="l"></div><div class="l w60"></div></div>
+        </div>
+      </div>
+    </div>
+    <p class="mini">Aucune barre du bas ✔ — navigation latérale, contenu plus large ✔</p>
+  </div>
+</div>
+
+<div class="note">
+  <b>Comment c'est implémenté :</b> une seule liste de pages alimente les deux navigations
+  (<code>buildNav()</code> dans <code>app.js</code>). En CSS, <code>.nav-b</code> est masquée
+  et <code>.sidebar</code> est affichée à partir de <code>min-width: 992px</code>.
+  Les deux menus restent donc toujours synchronisés : ajouter une page ne se fait qu'à un seul endroit.
+  <br><br>
+  <b>À noter :</b> cette maquette est une illustration statique. Pour tester le vrai comportement,
+  ouvre <code>index.html</code> puis réduis/agrandis la fenêtre du navigateur.
+</div>
+</body>
+</html>
