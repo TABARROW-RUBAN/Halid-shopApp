@@ -1,0 +1,1043 @@
+/* ============================================================
+   HALID SHOP — app.js  (espace administrateur)
+   Navigation responsive : sidebar sur ordinateur, bottom bar sur mobile.
+   Modules : tableau de bord, rapports (+ PDF), finance/caisse,
+             transferts d'unités, notifications, comptes.
+   ============================================================ */
+(function () {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  const PERMS = [
+    ['view_dashboard', 'Tableau de bord'],
+    ['create_reports', 'Créer des rapports'],
+    ['view_own_reports', 'Voir ses propres rapports'],
+    ['view_all_reports', 'Voir TOUS les rapports'],
+    ['generate_pdf', 'Générer / télécharger les PDF'],
+    ['manage_finance', 'Gérer la caisse et les transferts'],
+    ['manage_users', 'Gérer les comptes'],
+    ['manage_settings', 'Gérer les paramètres']
+  ];
+  const DEFAULT_PERMS = ['view_dashboard', 'create_reports', 'view_own_reports'];
+
+  let me = null, perms = [], M = {};
+  const isSupreme = () => me.role === 'admin_supreme';
+  const can = p => perms.includes(p);
+
+  /* ---------- Utilitaires ---------- */
+  const fmt = (n, cur) => Number(n || 0).toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + (cur ? ' ' + cur : '');
+  const pad2 = n => String(n).padStart(2, '0');
+  const iso = d => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  const todayStr = () => iso(new Date());
+  const addDays = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return iso(d); };
+  const weekStart = s => { const d = new Date(s + 'T00:00:00'); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return iso(d); };
+  const monthStart = s => s.slice(0, 8) + '01';
+
+  function toast(msg, type = 'success') {
+    const t = document.createElement('div');
+    t.className = 'toast-c ' + type;
+    t.innerHTML = '<i class="fas fa-' + (type === 'success' ? 'check-circle' : 'exclamation-circle') + '"></i><span>' + esc(msg) + '</span>';
+    $('toasts').appendChild(t);
+    setTimeout(() => { t.style.opacity = 0; setTimeout(() => t.remove(), 300); }, 3200);
+  }
+
+  /* ---------- Avatar & badge ---------- */
+  function initials(n) { return (n || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase(); }
+  function colorOf(n) { let h = 0; for (const c of String(n)) h = (h * 31 + c.charCodeAt(0)) % 360; return 'hsl(' + h + ',45%,45%)'; }
+  function avatarInner(u) { return u.avatar ? '<img alt="" src="' + u.avatar + '">' : esc(initials(u.full_name)); }
+  function avatarHTML(u, s) { return '<div class="av" style="--s:' + s + 'px;' + (u.avatar ? '' : 'background:' + colorOf(u.full_name)) + '">' + avatarInner(u) + '</div>'; }
+  function seal(role) { return role === 'admin_supreme' ? '<svg class="seal"><use href="#seal-gold"/></svg>' : role === 'admin' ? '<svg class="seal"><use href="#seal-blue"/></svg>' : ''; }
+  function pill(role) { return role === 'admin_supreme' ? '<span class="pill gold"><svg class="seal" style="margin:0 3px 0 0"><use href="#seal-gold"/></svg>Super Admin</span>' : role === 'admin' ? '<span class="pill blue"><svg class="seal" style="margin:0 3px 0 0"><use href="#seal-blue"/></svg>Administrateur</span>' : '<span class="pill grey"><i class="fas fa-briefcase me-1"></i>Travailleur</span>'; }
+  function roleLabel(r) { return r === 'admin_supreme' ? 'Super Admin' : r === 'admin' ? 'Administrateur' : 'Travailleur'; }
+  function shopChip(shopId) { return '<span class="chip shop"><i class="fas fa-store me-1"></i>' + esc(HalidDB.shopLabel(shopId)) + '</span>'; }
+
+  function paintMe() {
+    document.querySelectorAll('.me-av').forEach(el => {
+      el.innerHTML = avatarInner(me);
+      el.style.background = me.avatar ? '' : colorOf(me.full_name);
+    });
+    $('dName').innerHTML = esc(me.full_name) + seal(me.role);
+    $('dRole').innerHTML = roleLabel(me.role) + ' · ' + shopChip(me.shop);
+    $('pName').innerHTML = esc(me.full_name) + seal(me.role);
+    $('pBadge').innerHTML = pill(me.role) + ' ' + shopChip(me.shop);
+    $('pUser').textContent = '@' + me.username;
+    $('mShopName').textContent = HalidDB.shopLabel(me.shop);
+    $('sideShopLabel').innerHTML = '<i class="fas fa-store me-1"></i>' + esc(HalidDB.shopLabel(me.shop));
+  }
+
+  /* ============================================================
+     NAVIGATION — la même liste alimente la sidebar ET la bottom bar
+     ============================================================ */
+  const PAGES = {
+    dashboard: { icon: 'house', label: 'Accueil', title: 'Tableau de bord' },
+    reports: { icon: 'file-lines', label: 'Rapports', title: 'Rapports' },
+    finance: { icon: 'wallet', label: 'Caisse', title: 'Finance & Caisse' },
+    shortages: { icon: 'triangle-exclamation', label: 'Manquants', title: 'Manquants & pertes' },
+    notifications: { icon: 'bell', label: 'Alertes', title: 'Notifications' },
+    users: { icon: 'users', label: 'Comptes', title: 'Comptes' },
+    profile: { icon: 'circle-user', label: 'Profil', title: 'Mon profil' }
+  };
+
+  function navItems() {
+    const items = [];
+    if (can('view_dashboard')) items.push('dashboard');
+    if (can('view_own_reports') || can('view_all_reports') || can('create_reports')) items.push('reports');
+    if (can('manage_finance') || can('view_all_reports')) { items.push('finance'); items.push('shortages'); }
+    items.push('notifications');
+    if (can('manage_users')) items.push('users');
+    items.push('profile');
+    return items;
+  }
+
+  let unreadCount = 0;
+
+  function buildNav() {
+    const items = navItems();
+    const badge = n => n > 0 ? '<span class="nbadge">' + (n > 9 ? '9+' : n) + '</span>' : '';
+
+    // Bottom bar (mobile)
+    $('bottomNav').innerHTML = items.map(id =>
+      '<button data-target="' + id + '"><i class="fas fa-' + PAGES[id].icon + '"></i>' + PAGES[id].label +
+      (id === 'notifications' ? badge(unreadCount) : '') + '</button>').join('');
+
+    // Sidebar (ordinateur)
+    const side = $('sideNav');
+    if (side) side.innerHTML = items.map(id =>
+      '<button data-target="' + id + '"><i class="fas fa-' + PAGES[id].icon + '"></i><span>' + PAGES[id].title + '</span>' +
+      (id === 'notifications' ? badge(unreadCount) : '') + '</button>').join('');
+
+    document.querySelectorAll('#bottomNav button, #sideNav button').forEach(b => {
+      b.onclick = () => show(b.dataset.target);
+    });
+    const bd = $('notifBadge');
+    if (bd) { bd.style.display = unreadCount > 0 ? 'grid' : 'none'; bd.textContent = unreadCount > 9 ? '9+' : unreadCount; }
+  }
+
+  function show(t) {
+    document.querySelectorAll('.page').forEach(e => e.classList.remove('active'));
+    const s = $('section-' + t);
+    if (s) s.classList.add('active');
+    document.querySelectorAll('#bottomNav button, #sideNav button').forEach(b =>
+      b.classList.toggle('active', b.dataset.target === t));
+    const title = $('tbTitle');
+    if (title && PAGES[t]) title.textContent = PAGES[t].title;
+    window.scrollTo(0, 0);
+    if (t === 'dashboard') loadDash();
+    else if (t === 'reports') loadReports();
+    else if (t === 'finance') loadFinance();
+    else if (t === 'shortages') loadShortages();
+    else if (t === 'notifications') loadNotifications();
+    else if (t === 'users') loadUsers();
+  }
+
+  /* ============================================================
+     DÉMARRAGE
+     ============================================================ */
+  async function init() {
+    const s = JSON.parse(localStorage.getItem('halidShopCurrentUser') || 'null');
+    if (!s || !s.role) { location.href = 'index.html'; return; }
+    await HalidDB.init();
+    me = HalidDB.get('SELECT * FROM users WHERE id = ?', [s.id]);
+    if (!me || me.status === 'blocked') { localStorage.removeItem('halidShopCurrentUser'); location.href = 'index.html'; return; }
+    try { perms = JSON.parse(me.permissions || '[]'); } catch (e) { perms = []; }
+    if (isSupreme() || perms.includes('all')) perms = PERMS.map(p => p[0]);
+
+    M.user = new bootstrap.Modal($('userModal'));
+    M.name = new bootstrap.Modal($('nameModal'));
+    M.pwd = new bootstrap.Modal($('pwdModal'));
+    M.cash = new bootstrap.Modal($('cashModal'));
+    M.transfer = new bootstrap.Modal($('transferModal'));
+    M.pdf = new bootstrap.Modal($('pdfModal'));
+    M.shortage = new bootstrap.Modal($('shortageModal'));
+
+    $('permList').innerHTML = PERMS.map(p =>
+      '<div class="form-check form-switch mb-1"><input class="form-check-input" type="checkbox" id="p_' + p[0] + '"><label class="form-check-label" for="p_' + p[0] + '">' + p[1] + '</label></div>').join('');
+
+    fillShopSelects();
+    bind();
+    paintMe();
+    ensurePdfLogo();
+    refreshNotifCount();
+    buildNav();
+    buildQuick();
+    loadUsers(); // remplit les filtres
+
+    $('btnCreateReport').style.display = can('create_reports') ? 'block' : 'none';
+    $('btnNewMovement').style.display = can('manage_finance') ? 'inline-block' : 'none';
+    $('reportsTitle').textContent = can('view_all_reports') ? 'Tous les rapports' : 'Mes rapports';
+
+    show(can('view_dashboard') ? 'dashboard' : (can('view_own_reports') || can('view_all_reports')) ? 'reports' : 'profile');
+
+    // Tout est prêt : on retire l'écran de démarrage.
+    if (window.HalidSplash) window.HalidSplash.ready();
+  }
+
+  function fillShopSelects() {
+    const opts = HalidDB.SHOPS.map(s => '<option value="' + s.id + '">' + s.label + '</option>').join('');
+    $('repShopFilter').innerHTML = '<option value="">Toutes les boutiques</option>' + opts;
+    $('finShop').innerHTML = opts;
+    $('pdfShop').innerHTML = opts;
+    $('cashShop').innerHTML = opts;
+    $('shShop').innerHTML = opts;
+    $('shKindShop').innerHTML = opts;
+    // Par défaut : la boutique de l'utilisateur connecté
+    $('finShop').value = me.shop;
+    $('pdfShop').value = me.shop;
+    $('cashShop').value = me.shop;
+    $('shShop').value = me.shop;
+    $('shKindShop').value = me.shop;
+    $('shKind').innerHTML = HalidDB.SHORTAGE_KINDS.map(k => '<option value="' + k.id + '">' + k.label + '</option>').join('');
+    $('shCause').innerHTML = HalidDB.SHORTAGE_CAUSES.map(k => '<option value="' + k.id + '">' + k.label + '</option>').join('');
+  }
+
+  function buildQuick() {
+    const q = [];
+    if (can('create_reports')) q.push(['report', 'file-circle-plus', 'Nouveau rapport']);
+    q.push(['reports', 'file-lines', 'Rapports']);
+    if (can('manage_finance')) {
+      q.push(['finance', 'wallet', 'Caisse']);
+      q.push(['newcash', 'money-bill-transfer', 'Mouvement']);
+      q.push(['transfer', 'truck-fast', 'Transfert']);
+      q.push(['newshort', 'triangle-exclamation', 'Manquant']);
+    }
+    if (can('manage_users')) q.push(['newuser', 'user-plus', 'Nouveau compte']);
+    q.push(['notifications', 'bell', 'Alertes']);
+    q.push(['profile', 'circle-user', 'Mon profil']);
+    $('quick').innerHTML = q.map(a =>
+      '<button data-a="' + a[0] + '"><i class="fas fa-' + a[1] + '"></i>' + a[2] + '</button>').join('');
+    $('quick').querySelectorAll('button').forEach(b => b.onclick = () => action(b.dataset.a));
+  }
+
+  function action(a) {
+    if (a === 'report') newReport();
+    else if (a === 'newuser') { show('users'); openUser(); }
+    else if (a === 'newcash') { show('finance'); openCash(); }
+    else if (a === 'transfer') { show('finance'); openTransfer(); }
+    else if (a === 'newshort') { show('shortages'); openShortage(); }
+    else if (a === 'photo') { show('profile'); $('avatarInput').click(); }
+    else show(a);
+  }
+
+  /* ============================================================
+     NOTIFICATIONS
+     ============================================================ */
+  function refreshNotifCount() {
+    unreadCount = HalidDB.notificationsFor(me).filter(n => !n.is_read).length;
+  }
+
+  function notifIcon(type) {
+    const map = {
+      transfer: ['truck-fast', '#e0e7ff', '#3730a3'],
+      cash_out: ['arrow-up', '#fee2e2', '#b91c1c'],
+      cash_in: ['arrow-down', '#dcfce7', '#15803d'],
+      report: ['file-lines', '#e6f0ff', '#1d4ed8'],
+      info: ['bell', '#f1f3f8', '#495468']
+    };
+    return map[type] || map.info;
+  }
+
+  function loadNotifications() {
+    const rows = HalidDB.notificationsFor(me);
+    if (!rows.length) {
+      $('notifList').innerHTML = '<p class="empty">Aucune notification pour le moment.</p>';
+      return;
+    }
+    $('notifList').innerHTML = rows.map(n => {
+      const [icon, bg, fg] = notifIcon(n.type);
+      let when = '';
+      try { when = new Date(String(n.created_at).replace(' ', 'T') + 'Z').toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }); } catch (e) { when = n.created_at || ''; }
+      return '<div class="notif ' + (n.is_read ? '' : 'unread') + '" data-nid="' + n.id + '">' +
+        '<div class="n-ico" style="background:' + bg + ';color:' + fg + '"><i class="fas fa-' + icon + '"></i></div>' +
+        '<div class="n-body"><b>' + esc(n.title) + '</b><p>' + esc(n.content) + '</p>' +
+        '<time>' + esc(when) + (n.shop ? ' · ' + esc(HalidDB.shopLabel(n.shop)) : '') + '</time></div>' +
+        (n.is_read ? '' : '<i class="fas fa-circle" style="color:var(--red);font-size:.5rem;margin-top:6px"></i>') +
+        '</div>';
+    }).join('');
+
+    $('notifList').querySelectorAll('[data-nid]').forEach(el => {
+      el.onclick = async () => {
+        await HalidDB.markNotificationRead(+el.dataset.nid, me.id);
+        refreshNotifCount(); buildNav(); loadNotifications();
+      };
+    });
+  }
+
+  async function markAllRead() {
+    const rows = HalidDB.notificationsFor(me).filter(n => !n.is_read);
+    for (const n of rows) await HalidDB.markNotificationRead(n.id, me.id);
+    refreshNotifCount(); buildNav();
+    if ($('section-notifications').classList.contains('active')) loadNotifications();
+    toast('Notifications marquées comme lues.');
+  }
+
+  /* ============================================================
+     TABLEAU DE BORD
+     ============================================================ */
+  let amountsShown = false;
+
+  function loadDash() {
+    const isAdmin = can('view_all_reports');
+    const sql = isAdmin
+      ? 'SELECT shop, type, data_json FROM reports WHERE report_date = ?'
+      : 'SELECT shop, type, data_json FROM reports WHERE report_date = ? AND shop = ?';
+    const rows = HalidDB.all(sql, isAdmin ? [todayStr()] : [todayStr(), me.shop]);
+
+    let units = 0, airtel = 0, fc = 0, usd = 0;
+    rows.forEach(r => {
+      let d = {};
+      try { d = JSON.parse(r.data_json); } catch (e) {}
+      if (r.type === 'unites') {
+        units += parseFloat(d.soldStock) || 0;
+        usd += parseFloat(d.totalValue) || 0;
+      } else {
+        airtel++;
+        fc += parseFloat(d.totalFc) || 0;
+      }
+    });
+
+    $('stat-units').textContent = units;
+    $('stat-am').textContent = airtel;
+    $('stat-all').textContent = rows.length;
+    $('mUsd').textContent = amountsShown ? fmt(usd) : 'XXXXXX';
+    $('mFc').textContent = amountsShown ? fmt(fc) : 'XXXXXX';
+  }
+
+  /* ============================================================
+     RAPPORTS
+     ============================================================ */
+  let repPeriod = 'today';
+
+  function repRange() {
+    const from = $('repFrom').value, to = $('repTo').value;
+    if (from || to) return { from: from || '0000-01-01', to: to || '9999-12-31', custom: true };
+    const t = todayStr();
+    if (repPeriod === 'today') return { from: t, to: t };
+    if (repPeriod === 'week') return { from: weekStart(t), to: t };
+    if (repPeriod === 'month') return { from: monthStart(t), to: t };
+    return { from: '0000-01-01', to: '9999-12-31' };
+  }
+
+  function reportRows() {
+    const range = repRange();
+    const shop = $('repShopFilter').value;
+    let sql = 'SELECT r.id,r.shop,r.type,r.report_date,r.data_json,u.full_name FROM reports r LEFT JOIN users u ON u.id = r.user_id WHERE r.report_date >= ? AND r.report_date <= ?';
+    const p = [range.from, range.to];
+    // Sans « Voir tous les rapports », on ne voit que les siens.
+    if (!can('view_all_reports')) { sql += ' AND r.user_id = ?'; p.push(me.id); }
+    if (shop) { sql += ' AND r.shop = ?'; p.push(shop); }
+    return HalidDB.all(sql + ' ORDER BY r.report_date DESC, r.id DESC LIMIT 200', p);
+  }
+
+  function loadReports() {
+    const rows = reportRows();
+    const l = $('reportsListContainer');
+    if (!rows.length) {
+      l.innerHTML = '<p class="empty">Aucun rapport sur cette période.</p>';
+      return;
+    }
+    l.innerHTML = rows.map(r => {
+      const canPdf = can('generate_pdf') || can('view_all_reports');
+      return '<div class="item" data-rid="' + r.id + '">' +
+        '<div class="ico"><i class="fas fa-' + (r.type === 'unites' ? 'sim-card' : 'wallet') + '"></i></div>' +
+        '<div class="grow" style="cursor:pointer" data-view="' + r.id + '">' +
+        '<b>' + esc(ReportWizard.label(r.type)) + '</b>' +
+        '<small>' + esc(HalidDB.shopLabel(r.shop)) + ' · ' + new Date(r.report_date + 'T00:00:00').toLocaleDateString('fr-FR') +
+        ' · ' + esc(r.full_name || '—') + '<br>' + esc(ReportWizard.summary(r)) + '</small></div>' +
+        '<div class="act-btns">' +
+        '<button data-view="' + r.id + '" title="Voir le rapport"><i class="fas fa-eye"></i></button>' +
+        (canPdf ? '<button class="pdf" data-pdf="' + r.id + '" title="Télécharger le PDF"><i class="fas fa-file-pdf"></i></button>' : '') +
+        '</div></div>';
+    }).join('');
+
+    l.querySelectorAll('[data-view]').forEach(el => el.onclick = e => { e.stopPropagation(); ReportWizard.detail(el.dataset.view); });
+    l.querySelectorAll('[data-pdf]').forEach(el => el.onclick = e => { e.stopPropagation(); downloadReportPdf(el.dataset.pdf); });
+  }
+
+  /* ---- PDF d'un seul rapport ---- */
+  function downloadReportPdf(id) {
+    ensurePdfLogo();
+    const r = HalidDB.get('SELECT r.*, u.full_name FROM reports r LEFT JOIN users u ON u.id=r.user_id WHERE r.id = ?', [id]);
+    if (!r) return toast('Rapport introuvable.', 'error');
+    let d = {};
+    try { d = JSON.parse(r.data_json); } catch (e) {}
+
+    const amount = r.type === 'unites' ? (parseFloat(d.totalValue) || 0) : (parseFloat(d.totalFc) || 0);
+    const cur = r.type === 'unites' ? 'USD' : 'FCFA';
+
+    const doc = window.ShopPDF.period({
+      shopId: r.shop,
+      shopLabel: HalidDB.shopLabel(r.shop),
+      kind: r.type === 'unites' ? 'unités' : 'Airtel Money',
+      title: ReportWizard.label(r.type) + ' — ' + (d.date || r.report_date),
+      dateFrom: r.report_date,
+      dateTo: r.report_date,
+      author: r.full_name || d.submittedBy || '—',
+      totals: {
+        entrees: { FCFA: r.type === 'airtel' ? amount : 0, USD: r.type === 'unites' ? amount : 0 },
+        sorties: { FCFA: 0, USD: 0 },
+        solde: { FCFA: r.type === 'airtel' ? amount : 0, USD: r.type === 'unites' ? amount : 0 }
+      },
+      movements: [],
+      transfers: [],
+      reports: [{
+        type: r.type,
+        type_label: ReportWizard.label(r.type),
+        report_date: r.report_date,
+        full_name: r.full_name,
+        summary: ReportWizard.summary(r)
+      }]
+    });
+    doc.save('rapport_' + r.type + '_' + r.shop + '_' + r.report_date + '.pdf');
+    toast('PDF téléchargé.');
+  }
+
+  /* ============================================================
+     FINANCE / CAISSE
+     ============================================================ */
+  function loadFinance() {
+    const shop = $('finShop').value || me.shop;
+    let from = $('finFrom').value, to = $('finTo').value;
+    if (!from) from = addDays(todayStr(), -30);
+    if (!to) to = todayStr();
+
+    const sum = HalidDB.cashSummary(shop, from, to);
+    $('finBalanceFc').textContent = fmt(sum.balance.FCFA, 'FCFA');
+    $('finBalanceUsd').textContent = fmt(sum.balance.USD, 'USD');
+    $('finInFc').textContent = 'Entrées : ' + fmt(sum.in.FCFA);
+    $('finOutFc').textContent = 'Sorties : ' + fmt(sum.out.FCFA);
+    $('kpiInFc').textContent = fmt(sum.in.FCFA);
+    $('kpiOutFc').textContent = fmt(sum.out.FCFA);
+    $('kpiInUsd').textContent = fmt(sum.in.USD);
+    $('kpiOutUsd').textContent = fmt(sum.out.USD);
+
+    // Mouvements
+    const mv = sum.details.slice(0, 40);
+    $('finMovements').innerHTML = mv.length ? mv.map(m => {
+      const cat = (HalidDB.CASH_CATEGORIES[m.direction].find(c => c.id === m.category) || {}).label || m.category;
+      return '<div class="mv ' + m.direction + '">' +
+        '<div class="mv-ico"><i class="fas fa-arrow-' + (m.direction === 'in' ? 'down' : 'up') + '"></i></div>' +
+        '<div class="mv-body"><b>' + esc(cat) + '</b>' +
+        '<small>' + new Date(m.movement_date + 'T00:00:00').toLocaleDateString('fr-FR') +
+        (m.reason ? ' · ' + esc(m.reason) : '') + (m.full_name ? ' · ' + esc(m.full_name) : '') + '</small></div>' +
+        '<div class="mv-amt">' + (m.direction === 'in' ? '+' : '-') + ' ' + fmt(m.amount, m.currency) + '</div></div>';
+    }).join('') : '<p class="empty">Aucun mouvement sur la période.</p>';
+
+    // Transferts
+    const transfers = HalidDB.all(
+      'SELECT t.*, u.full_name FROM transfers t LEFT JOIN users u ON u.id=t.created_by WHERE t.transfer_date >= ? AND t.transfer_date <= ? AND t.to_shop = ? ORDER BY t.transfer_date DESC, t.id DESC',
+      [from, to, shop]
+    );
+    $('transfersList').innerHTML = transfers.length ? transfers.map(t =>
+      '<div class="item"><div class="ico"><i class="fas fa-truck-fast"></i></div>' +
+      '<div class="grow"><b>' + t.quantity + ' × ' + esc(t.unit_type) + '</b>' +
+      '<small>' + new Date(t.transfer_date + 'T00:00:00').toLocaleDateString('fr-FR') +
+      ' · de ' + esc(HalidDB.shopLabel(t.from_shop)) + (t.reason ? ' · ' + esc(t.reason) : '') + '</small></div>' +
+      '<div style="font-weight:800">' + fmt(t.quantity * (t.unit_value || 0), 'FCFA') + '</div></div>'
+    ).join('') : '<p class="empty">Aucun transfert sur la période.</p>';
+
+    // Répartition par catégorie
+    const byCat = {};
+    sum.details.forEach(m => {
+      const key = m.direction + ':' + m.category;
+      byCat[key] = byCat[key] || { direction: m.direction, category: m.category, total: 0 };
+      byCat[key].total += m.amount;
+    });
+    const cats = Object.values(byCat).sort((a, b) => b.total - a.total);
+    $('finCategories').innerHTML = cats.length ? cats.map(c => {
+      const label = (HalidDB.CASH_CATEGORIES[c.direction].find(x => x.id === c.category) || {}).label || c.category;
+      return '<div class="mv"><div class="mv-ico" style="background:' + (c.direction === 'in' ? '#dcfce7' : '#fee2e2') + ';color:' + (c.direction === 'in' ? '#15803d' : '#b91c1c') + '">' +
+        '<i class="fas fa-arrow-' + (c.direction === 'in' ? 'down' : 'up') + '"></i></div>' +
+        '<div class="mv-body"><b>' + esc(label) + '</b></div>' +
+        '<div class="mv-amt">' + fmt(c.total) + '</div></div>';
+    }).join('') : '<p class="empty">Aucune donnée.</p>';
+  }
+
+  function openCash() {
+    $('cashShop').value = $('finShop').value || me.shop;
+    $('cashAmount').value = '';
+    $('cashReason').value = '';
+    $('cashRef').value = '';
+    $('cashDate').value = todayStr();
+    $('cashCurrency').value = 'FCFA';
+    $('cashBeneficiary').value = '';
+    setCashDirection('out');
+    M.cash.show();
+  }
+
+  let cashDirection = 'out';
+
+  function setCashDirection(dir) {
+    cashDirection = dir;
+    document.querySelectorAll('#cashDirection button').forEach(b => b.classList.toggle('on', b.dataset.d === dir));
+    $('cashCategory').innerHTML = HalidDB.CASH_CATEGORIES[dir]
+      .map(c => '<option value="' + c.id + '">' + c.label + '</option>').join('');
+    refreshBeneficiaryField();
+  }
+
+  /* Le champ « bénéficiaire » n'apparaît que pour les catégories qui
+     versent de l'argent à quelqu'un (salaire, actionnaires, prime, avance). */
+  function refreshBeneficiaryField() {
+    const catId = $('cashCategory').value;
+    const meta = (HalidDB.CASH_CATEGORIES[cashDirection] || []).find(c => c.id === catId) || {};
+    const needed = !!meta.needsBeneficiary;
+    $('beneficiaryBlock').classList.toggle('hidden', !needed);
+
+    if (needed) {
+      const isShareholder = meta.needsBeneficiary === 'shareholder';
+      $('beneficiaryHint').textContent = isShareholder
+        ? "Nom de l'actionnaire (patron) qui reçoit ce paiement."
+        : 'Nom de la personne du personnel qui reçoit ce paiement.';
+
+      // Suggestions : personnel de la boutique pour un salaire,
+      // actionnaires déjà payés pour un dividende.
+      let names = [];
+      if (isShareholder) {
+        names = HalidDB.all(
+          "SELECT DISTINCT beneficiary_name FROM cash_movements WHERE category = 'actionnaires' AND beneficiary_name IS NOT NULL AND beneficiary_name != ''"
+        ).map(r => r.beneficiary_name);
+      } else {
+        names = HalidDB.all(
+          "SELECT full_name FROM users WHERE shop = ? AND status = 'active' ORDER BY full_name",
+          [$('cashShop').value || me.shop]
+        ).map(r => r.full_name);
+      }
+      $('beneficiaryList').innerHTML = names
+        .map(n => '<option value="' + esc(n) + '"></option>').join('');
+    } else {
+      $('cashBeneficiary').value = '';
+    }
+  }
+
+  async function saveCash() {
+    const btn = $('saveCashBtn');
+    const amount = $('cashAmount').value.trim();
+    const reason = $('cashReason').value.trim();
+    const beneficiary = $('cashBeneficiary').value.trim();
+    if (!amount || !(parseFloat(amount.replace(',', '.')) > 0)) return toast('Montant invalide.', 'error');
+    if (!reason) return toast('La justification est obligatoire.', 'error');
+
+    const meta = (HalidDB.CASH_CATEGORIES[cashDirection] || []).find(c => c.id === $('cashCategory').value) || {};
+    if (meta.needsBeneficiary && !beneficiary) {
+      $('cashBeneficiary').focus();
+      return toast('Indiquez à qui ce paiement est versé.', 'error');
+    }
+    btn.disabled = true;
+    try {
+      await HalidDB.addCashMovement({
+        shop: $('cashShop').value,
+        direction: cashDirection,
+        category: $('cashCategory').value,
+        amount,
+        currency: $('cashCurrency').value,
+        reason,
+        reference: $('cashRef').value.trim(),
+        movement_date: $('cashDate').value,
+        beneficiary_name: beneficiary,
+        created_by: me.id
+      });
+      M.cash.hide();
+      toast('Mouvement enregistré et administrateurs notifiés.');
+      refreshNotifCount(); buildNav();
+      if ($('section-finance').classList.contains('active')) loadFinance();
+    } catch (err) {
+      console.error(err);
+      toast('Erreur : ' + (err.message || err), 'error');
+    } finally { btn.disabled = false; }
+  }
+
+  function openTransfer() {
+    $('trFrom').value = 'bulongo';
+    $('trTo').value = 'mutwanga';
+    $('trQty').value = '';
+    $('trUnitValue').value = '';
+    $('trReason').value = '';
+    $('trDate').value = todayStr();
+    M.transfer.show();
+  }
+
+  async function saveTransfer() {
+    const btn = $('saveTransferBtn');
+    const qty = parseInt($('trQty').value, 10);
+    if (!(qty > 0)) return toast('Quantité invalide.', 'error');
+    if ($('trFrom').value === $('trTo').value) return toast('Choisissez deux boutiques différentes.', 'error');
+    btn.disabled = true;
+    try {
+      await HalidDB.createTransfer({
+        from_shop: $('trFrom').value,
+        to_shop: $('trTo').value,
+        unit_type: $('trUnitType').value,
+        quantity: qty,
+        unit_value: $('trUnitValue').value,
+        transfer_date: $('trDate').value,
+        reason: $('trReason').value.trim(),
+        created_by: me.id
+      });
+      M.transfer.hide();
+      toast('Transfert enregistré et administrateurs notifiés.');
+      refreshNotifCount(); buildNav();
+      if ($('section-finance').classList.contains('active')) loadFinance();
+    } catch (err) {
+      console.error(err);
+      toast('Erreur : ' + (err.message || err), 'error');
+    } finally { btn.disabled = false; }
+  }
+
+  /* ============================================================
+     MANQUANTS & PERTES
+     ============================================================ */
+  function loadShortages() {
+    const shop = $('shShop').value || me.shop;
+    let from = $('shFrom').value, to = $('shTo').value;
+    if (!from) from = addDays(todayStr(), -30);
+    if (!to) to = todayStr();
+
+    const sum = HalidDB.shortagesSummary(shop, from, to);
+    $('shKpiUnits').textContent = sum.units;
+    $('shKpiFc').textContent = fmt(sum.fcfa);
+    $('shKpiUsd').textContent = fmt(sum.usd);
+    $('shKpiCount').textContent = sum.count;
+
+    const KIND_ICON = { unites: 'sim-card', argent: 'money-bill', airtel: 'wallet' };
+    $('shortagesList').innerHTML = sum.rows.length ? sum.rows.map(r => {
+      const cause = (HalidDB.SHORTAGE_CAUSES.find(c => c.id === r.category) || {}).label || r.category;
+      const detail = r.kind === 'unites'
+        ? r.quantity + ' unité(s)'
+        : fmt(r.amount, r.currency);
+      const kindLabel = (HalidDB.SHORTAGE_KINDS.find(k => k.id === r.kind) || {}).label || r.kind;
+      return '<div class="item">' +
+        '<div class="ico" style="background:#fee2e2;color:#b91c1c"><i class="fas fa-' + (KIND_ICON[r.kind] || 'triangle-exclamation') + '"></i></div>' +
+        '<div class="grow"><b>' + esc(kindLabel) + ' — ' + esc(detail) + '</b>' +
+        '<small>' + new Date(r.shortage_date + 'T00:00:00').toLocaleDateString('fr-FR') +
+        ' · ' + esc(cause) + (r.responsible ? ' · ' + esc(r.responsible) : '') +
+        '<br><i class="fas fa-comment-dots me-1"></i>' + esc(r.justification) + '</small></div></div>';
+    }).join('') : '<p class="empty">Aucun manquant déclaré sur cette période. 👍</p>';
+  }
+
+  function openShortage() {
+    $('shKindShop').value = $('shShop').value || me.shop;
+    $('shKind').value = 'unites';
+    $('shQty').value = '';
+    $('shAmount').value = '';
+    $('shCurrency').value = 'FCFA';
+    $('shCause').value = 'inconnu';
+    $('shResponsible').value = '';
+    $('shDate').value = todayStr();
+    $('shJustification').value = '';
+    refreshShortageFields();
+    M.shortage.show();
+  }
+
+  /* Bascule quantité / montant selon le type de manquant. */
+  function refreshShortageFields() {
+    const isUnits = $('shKind').value === 'unites';
+    $('shQtyBlock').classList.toggle('hidden', !isUnits);
+    $('shAmountBlock').classList.toggle('hidden', isUnits);
+  }
+
+  async function saveShortage() {
+    const btn = $('saveShortageBtn');
+    const justification = $('shJustification').value.trim();
+    const isUnits = $('shKind').value === 'unites';
+
+    if (!justification) {
+      $('shJustification').focus();
+      return toast('La justification est obligatoire.', 'error');
+    }
+    if (isUnits && !(parseInt($('shQty').value, 10) > 0)) return toast('Indiquez la quantité manquante.', 'error');
+    if (!isUnits && !(parseFloat(String($('shAmount').value).replace(',', '.') || 0) > 0)) return toast('Indiquez le montant manquant.', 'error');
+
+    btn.disabled = true;
+    try {
+      await HalidDB.addShortage({
+        shop: $('shKindShop').value,
+        shortage_date: $('shDate').value,
+        kind: $('shKind').value,
+        quantity: isUnits ? $('shQty').value : 0,
+        amount: isUnits ? 0 : $('shAmount').value,
+        currency: $('shCurrency').value,
+        justification: justification,
+        responsible: $('shResponsible').value.trim(),
+        category: $('shCause').value,
+        created_by: me.id
+      });
+      M.shortage.hide();
+      toast('Manquant déclaré et administrateurs notifiés.');
+      refreshNotifCount(); buildNav();
+      if ($('section-shortages').classList.contains('active')) loadShortages();
+      if ($('section-finance').classList.contains('active')) loadFinance();
+    } catch (err) {
+      console.error(err);
+      toast('Erreur : ' + (err.message || err), 'error');
+    } finally { btn.disabled = false; }
+  }
+
+  /* ============================================================
+     PDF — RAPPORTS PÉRIODIQUES
+     ============================================================ */
+  /* Le logo du propriétaire est lu une seule fois depuis image/
+     puis réutilisé dans l'entête de tous les PDF. */
+  let logoTried = false;
+  function ensurePdfLogo() {
+    if (logoTried || !window.ShopPDF || !window.ShopPDF.setLogo) return;
+    logoTried = true;
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        c.getContext('2d').drawImage(img, 0, 0);
+        window.ShopPDF.setLogo({
+          dataUrl: c.toDataURL('image/png'),
+          width: img.naturalWidth,
+          height: img.naturalHeight
+        });
+      } catch (e) { console.warn('Logo PDF indisponible :', e); }
+    };
+    img.onerror = () => console.warn('Logo PDF introuvable : image/logo-pdf.png');
+    img.src = 'image/logo-pdf.png';
+  }
+
+  function openPdfModal() {
+    $('pdfShop').value = $('finShop').value || me.shop;
+    $('pdfFrom').value = addDays(todayStr(), -7);
+    $('pdfTo').value = todayStr();
+    M.pdf.show();
+  }
+
+  function setPdfKind(kind) {
+    document.querySelectorAll('#pdfKind button').forEach(b => b.classList.toggle('on', b.dataset.k === kind));
+    $('pdfRange').style.display = kind === 'daily' ? 'none' : 'flex';
+    if (kind === 'daily') { $('pdfFrom').value = todayStr(); $('pdfTo').value = todayStr(); }
+    if (kind === 'week') { $('pdfFrom').value = weekStart(todayStr()); $('pdfTo').value = todayStr(); }
+  }
+
+  function generatePdf() {
+    ensurePdfLogo();
+    const kind = (document.querySelector('#pdfKind button.on') || {}).dataset ? document.querySelector('#pdfKind button.on').dataset.k : 'week';
+    const shop = $('pdfShop').value;
+    let from = $('pdfFrom').value || addDays(todayStr(), -7);
+    let to = $('pdfTo').value || todayStr();
+    if (kind === 'daily') { from = to; }
+    if (from > to) { const t = from; from = to; to = t; }
+
+    const sum = HalidDB.cashSummary(shop, from, to);
+    const transfers = HalidDB.all(
+      'SELECT * FROM transfers WHERE transfer_date >= ? AND transfer_date <= ? AND to_shop = ? ORDER BY transfer_date',
+      [from, to, shop]
+    );
+    const reports = HalidDB.all(
+      'SELECT r.*, u.full_name FROM reports r LEFT JOIN users u ON u.id=r.user_id WHERE r.report_date >= ? AND r.report_date <= ? AND r.shop = ? ORDER BY r.report_date',
+      [from, to, shop]
+    ).map(r => ({
+      type: r.type,
+      type_label: ReportWizard.label(r.type),
+      report_date: r.report_date,
+      full_name: r.full_name,
+      summary: ReportWizard.summary(r)
+    }));
+
+    // Manquants et paiements nominatifs de la période -> imprimés dans le PDF
+    const shortages = HalidDB.shortagesSummary(shop, from, to).rows;
+    const payments = HalidDB.paymentsByBeneficiary(shop, from, to);
+
+    const kindLabel = kind === 'daily' ? 'journalier' : kind === 'week' ? 'hebdomadaire' : 'périodique';
+    const doc = window.ShopPDF.period({
+      shopId: shop,
+      shopLabel: HalidDB.shopLabel(shop),
+      kind: kindLabel,
+      title: 'Rapport ' + kindLabel + ' de gestion',
+      dateFrom: from,
+      dateTo: to,
+      author: me.full_name,
+      totals: { entrees: sum.in, sorties: sum.out, solde: sum.balance },
+      movements: sum.details,
+      payments,
+      shortages,
+      transfers,
+      reports
+    });
+    doc.save('rapport_' + kindLabel + '_' + shop + '_' + from + '_' + to + '.pdf');
+    M.pdf.hide();
+    toast('PDF généré.');
+  }
+
+  /* ============================================================
+     COMPTES
+     ============================================================ */
+  let userShopFilter = '';
+
+  function loadUsers() {
+    if (!can('manage_users')) return;
+    let sql = "SELECT * FROM users ORDER BY CASE role WHEN 'admin_supreme' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, full_name";
+    const p = [];
+    if (userShopFilter) { sql = 'SELECT * FROM users WHERE shop = ? ORDER BY full_name'; p.push(userShopFilter); }
+    const rows = HalidDB.all(sql, p);
+    $('usersListContainer').innerHTML = rows.length ? rows.map(u => {
+      const editable = u.role !== 'admin_supreme' && u.id !== me.id && (isSupreme() || u.role === 'worker');
+      return '<div class="item">' + avatarHTML(u, 46) +
+        '<div class="grow"><b>' + esc(u.full_name) + seal(u.role) + '</b>' +
+        '<small>@' + esc(u.username) + ' · ' + roleLabel(u.role) + ' · ' + esc(HalidDB.shopLabel(u.shop)) + '</small></div>' +
+        '<span class="chip ' + (u.status === 'blocked' ? 'off' : 'on') + '">' + (u.status === 'blocked' ? 'Bloqué' : 'Actif') + '</span>' +
+        (editable ? '<button class="btn-red" data-edit="' + u.id + '">Gérer</button>' : '') + '</div>';
+    }).join('') : '<p class="empty">Aucun compte dans cette boutique.</p>';
+
+    $('usersListContainer').querySelectorAll('[data-edit]').forEach(b =>
+      b.onclick = () => openUser(HalidDB.get('SELECT * FROM users WHERE id = ?', [b.dataset.edit])));
+  }
+
+  function openUser(u) {
+    let p = DEFAULT_PERMS, edit = !!u;
+    if (edit) {
+      try { p = JSON.parse(u.permissions || '[]'); } catch (e) { p = []; }
+      if (p.includes('all')) p = PERMS.map(x => x[0]);
+    }
+    $('userModalTitle').textContent = edit ? 'Modifier le compte' : 'Créer un compte';
+    $('editUserId').value = edit ? u.id : '';
+    $('newFullName').value = edit ? u.full_name : '';
+    $('newUsername').value = edit ? u.username : '';
+    $('newPassword').value = '';
+    $('newShop').value = edit ? u.shop : me.shop;
+    $('newShop').disabled = false;
+    $('newRole').value = edit ? u.role : 'worker';
+    $('newRole').disabled = !isSupreme();
+    $('pwLabel').textContent = edit ? 'Nouveau mot de passe (optionnel)' : 'Mot de passe temporaire';
+    $('pwHint').textContent = edit ? 'Laissez vide pour ne pas le changer.' : "L'utilisateur devra le changer à sa première connexion.";
+    PERMS.forEach(x => $('p_' + x[0]).checked = p.includes(x[0]));
+    const b = $('toggleBlock');
+    b.style.display = edit ? 'block' : 'none';
+    if (edit) {
+      b.dataset.id = u.id; b.dataset.st = u.status;
+      b.innerHTML = u.status === 'blocked'
+        ? '<i class="fas fa-lock-open me-1"></i>Débloquer ce compte'
+        : '<i class="fas fa-ban me-1"></i>Bloquer ce compte';
+    }
+    M.user.show();
+  }
+
+  async function saveUser() {
+    const btn = $('saveUserBtn');
+    try {
+      const id = $('editUserId').value;
+      const name = $('newFullName').value.trim();
+      const user = $('newUsername').value.trim();
+      const pw = $('newPassword').value;
+      const shop = $('newShop').value;
+      if (!name || !user) return toast('Nom et identifiant requis.', 'error');
+      if (/\s/.test(user)) return toast("L'identifiant ne doit pas contenir d'espaces.", 'error');
+      if (!shop) return toast('Choisissez la boutique du compte.', 'error');
+      if (pw && pw.length < 6) return toast('Mot de passe : 6 caractères minimum.', 'error');
+      const dup = HalidDB.get('SELECT id FROM users WHERE username = ? COLLATE NOCASE AND id != ?', [user, id || 0]);
+      if (dup) return toast('Cet identifiant existe déjà.', 'error');
+
+      const permStr = JSON.stringify(PERMS.map(x => x[0]).filter(k => $('p_' + k).checked));
+      const role = isSupreme() ? $('newRole').value : 'worker';
+      btn.disabled = true;
+
+      if (id) {
+        await HalidDB.runAndSave(
+          "UPDATE users SET full_name=?, username=?, permissions=?, role=?, shop=? WHERE id=? AND role != 'admin_supreme'",
+          [name, user, permStr, role, shop, id]);
+        if (pw) await HalidDB.runAndSave('UPDATE users SET password_hash=?, must_change_password=1 WHERE id=?', [await HalidDB.hashPassword(pw), id]);
+        if (+id === me.id) { me.full_name = name; me.shop = shop; paintMe(); }
+        toast('Compte mis à jour !');
+      } else {
+        if (!pw) return toast('Mot de passe requis pour la création.', 'error');
+        await HalidDB.runAndSave(
+          "INSERT INTO users (username,full_name,password_hash,role,shop,status,must_change_password,permissions,created_by) VALUES (?,?,?,?,?,'active',1,?,?)",
+          [user, name, await HalidDB.hashPassword(pw), role, shop, permStr, me.id]);
+        toast('Compte créé : ' + user + ' (' + HalidDB.shopLabel(shop) + ')');
+      }
+      M.user.hide();
+      loadUsers();
+    } catch (err) {
+      console.error(err);
+      toast('Erreur : ' + (err.message || err), 'error');
+    } finally { btn.disabled = false; }
+  }
+
+  /* ============================================================
+     PHOTO / MOT DE PASSE / NOM
+     ============================================================ */
+  function toAvatar(file) {
+    return new Promise((ok, ko) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => {
+        const S = 320, c = document.createElement('canvas');
+        c.width = c.height = S;
+        const m = Math.min(img.width, img.height);
+        c.getContext('2d').drawImage(img, (img.width - m) / 2, (img.height - m) / 2, m, m, 0, 0, S, S);
+        URL.revokeObjectURL(url);
+        ok(c.toDataURL('image/jpeg', 0.85));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); ko(new Error('Image illisible')); };
+      img.src = url;
+    });
+  }
+
+  async function onAvatar(e) {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    if (!f.type.startsWith('image/')) return toast('Choisissez une image.', 'error');
+    $('avBtn').classList.add('busy');
+    try {
+      me.avatar = await toAvatar(f);
+      paintMe();
+      await HalidDB.runAndSave('UPDATE users SET avatar = ? WHERE id = ?', [me.avatar, me.id]);
+      toast('Photo de profil mise à jour !');
+    } catch (err) {
+      console.error(err);
+      toast('Photo non enregistrée : ' + err.message, 'error');
+    }
+    $('avBtn').classList.remove('busy');
+  }
+
+  async function savePwd() {
+    const o = $('pwOld').value, n = $('pwNew').value, n2 = $('pwNew2').value;
+    if (!o || !n || !n2) return toast('Remplissez les trois champs.', 'error');
+    const check = await HalidDB.verifyPassword(o, me.password_hash);
+    if (!check.ok) return toast('Mot de passe actuel incorrect.', 'error');
+    if (n.length < 6) return toast('Min. 6 caractères.', 'error');
+    if (n !== n2) return toast('Les mots de passe ne correspondent pas.', 'error');
+    if (n === o) return toast("Choisissez un mot de passe différent de l'ancien.", 'error');
+    await HalidDB.authChangePassword(me.id, n);
+    me.password_hash = await HalidDB.hashPassword(n);
+    M.pwd.hide();
+    toast('Mot de passe modifié !');
+  }
+
+  /* ============================================================
+     ÉVÉNEMENTS
+     ============================================================ */
+  function bind() {
+    document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => show(b.dataset.go));
+    $('goProfile').onclick = () => show('profile');
+    $('notifBtn').onclick = () => show('notifications');
+    $('qaReport').onclick = () => action('report');
+    $('logoutBtn').onclick = $('rowLogout').onclick = () => {
+      if (confirm('Se déconnecter ?')) { localStorage.removeItem('halidShopCurrentUser'); location.href = 'index.html'; }
+    };
+    $('eyeBtn').onclick = () => {
+      amountsShown = !amountsShown;
+      $('eyeBtn').innerHTML = '<i class="fas fa-eye' + (amountsShown ? '-slash' : '') + '"></i>';
+      loadDash();
+    };
+    $('btnCreateReport').onclick = newReport;
+    $('btnOpenCreateUser').onclick = () => openUser();
+    $('saveUserBtn').onclick = saveUser;
+    $('btnNewMovement').onclick = openCash;
+    $('saveCashBtn').onclick = saveCash;
+    $('btnNewTransfer').onclick = openTransfer;
+    $('btnNewShortage').onclick = openShortage;
+    $('saveShortageBtn').onclick = saveShortage;
+    $('shKind').onchange = refreshShortageFields;
+    $('cashCategory').onchange = refreshBeneficiaryField;
+    $('cashShop').onchange = () => { if (!$('beneficiaryBlock').classList.contains('hidden')) refreshBeneficiaryField(); };
+    $('saveTransferBtn').onclick = saveTransfer;
+    $('btnMarkAllRead').onclick = markAllRead;
+    $('btnPdfList').onclick = openPdfModal;
+    $('btnPdfFinance').onclick = openPdfModal;
+    $('pdfGenerateBtn').onclick = generatePdf;
+    $('rowExport').onclick = () => HalidDB.exportDBFile();
+
+    // Segments / filtres
+    document.querySelectorAll('#cashDirection button').forEach(b => b.onclick = () => setCashDirection(b.dataset.d));
+    document.querySelectorAll('#pdfKind button').forEach(b => b.onclick = () => setPdfKind(b.dataset.k));
+    document.querySelectorAll('#repPeriodSeg button').forEach(b => b.onclick = () => {
+      repPeriod = b.dataset.p;
+      document.querySelectorAll('#repPeriodSeg button').forEach(x => x.classList.toggle('on', x === b));
+      $('repFrom').value = ''; $('repTo').value = '';
+      loadReports();
+    });
+    document.querySelectorAll('#userShopFilter button').forEach(b => b.onclick = () => {
+      userShopFilter = b.dataset.shop;
+      document.querySelectorAll('#userShopFilter button').forEach(x => x.classList.toggle('on', x === b));
+      loadUsers();
+    });
+    ['repShopFilter', 'repFrom', 'repTo'].forEach(id => $(id).onchange = loadReports);
+    ['finShop', 'finFrom', 'finTo'].forEach(id => $(id).onchange = loadFinance);
+    ['shShop', 'shFrom', 'shTo'].forEach(id => $(id).onchange = loadShortages);
+
+    $('genPwd').onclick = () => {
+      const c = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let p = '';
+      const r = crypto.getRandomValues(new Uint32Array(8));
+      r.forEach(n => p += c[n % c.length]);
+      $('newPassword').value = p;
+    };
+
+    $('avBtn').onclick = $('rowPhoto').onclick = () => $('avatarInput').click();
+    $('avatarInput').onchange = onAvatar;
+    $('rowRemove').onclick = async () => {
+      if (!me.avatar) return toast('Aucune photo à supprimer.', 'error');
+      me.avatar = null; paintMe();
+      await HalidDB.runAndSave('UPDATE users SET avatar = NULL WHERE id = ?', [me.id]);
+      toast('Photo supprimée.');
+    };
+    $('rowName').onclick = () => { $('editFullName').value = me.full_name; M.name.show(); };
+    $('saveNameBtn').onclick = async () => {
+      const n = $('editFullName').value.trim();
+      if (!n) return toast('Le nom est requis.', 'error');
+      await HalidDB.runAndSave('UPDATE users SET full_name = ? WHERE id = ?', [n, me.id]);
+      me.full_name = n;
+      const s = JSON.parse(localStorage.getItem('halidShopCurrentUser'));
+      s.full_name = n;
+      localStorage.setItem('halidShopCurrentUser', JSON.stringify(s));
+      paintMe(); M.name.hide();
+      toast('Nom mis à jour !');
+    };
+    $('rowPwd').onclick = () => {
+      ['pwOld', 'pwNew', 'pwNew2'].forEach(i => $(i).value = '');
+      $('pwBar').style.width = 0;
+      M.pwd.show();
+    };
+    document.querySelectorAll('#pwdModal .tg').forEach(b => b.onclick = () => {
+      const i = b.previousElementSibling;
+      const h = i.type === 'password';
+      i.type = h ? 'text' : 'password';
+      b.innerHTML = '<i class="fas fa-eye' + (h ? '-slash' : '') + '"></i>';
+    });
+    $('pwNew').oninput = () => {
+      const v = $('pwNew').value;
+      let sc = 0;
+      if (v.length >= 6) sc++;
+      if (v.length >= 10) sc++;
+      if (/[A-Z]/.test(v) && /[a-z]/.test(v)) sc++;
+      if (/\d/.test(v) && /[^A-Za-z0-9]/.test(v)) sc++;
+      $('pwBar').style.width = (v ? Math.max(sc, 1) * 25 : 0) + '%';
+      $('pwBar').style.background = ['#ef4444', '#f59e0b', '#84cc16', '#10b981'][Math.max(sc, 1) - 1];
+    };
+    $('savePwdBtn').onclick = savePwd;
+
+    document.addEventListener('click', async e => {
+      const b = e.target.closest('#toggleBlock');
+      if (!b) return;
+      const next = b.dataset.st === 'blocked' ? 'active' : 'blocked';
+      await HalidDB.runAndSave('UPDATE users SET status=? WHERE id=?', [next, b.dataset.id]);
+      M.user.hide(); loadUsers();
+      toast(next === 'blocked' ? 'Compte bloqué.' : 'Compte débloqué.');
+    });
+  }
+
+  function newReport() {
+    ReportWizard.open({
+      user: me,
+      onSaved: () => {
+        refreshNotifCount(); buildNav();
+        const a = document.querySelector('.page.active');
+        if (a && a.id === 'section-reports') loadReports();
+        if (a && a.id === 'section-dashboard') loadDash();
+        if (a && a.id === 'section-finance') loadFinance();
+      }
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', () => init().catch(e => {
+    console.error(e);
+    if (window.HalidSplash) window.HalidSplash.ready();
+    toast('Erreur de démarrage : ' + e.message, 'error');
+  }));
+})();

@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="theme-color" content="#ed1c24" />
+<title>Halid Shop</title>
+  <link rel="manifest" href="manifest.json" />
+  <!-- Icônes : onglet du navigateur, écran d'accueil, PWA (logos du propriétaire) -->
+  <link rel="icon" href="image/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="image/icon-32.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="image/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="image/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Halid Shop" />
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<!-- ===== SPLASH SCREEN ===== -->
+<div class="splash" id="splash" role="status" aria-label="Chargement de Halid Shop">
+  <div class="sp-mark"><img src="image/logo-mark-blanc.png" alt="Halid Shop"></div>
+  <h1>Halid Shop</h1>
+  <p>Gestion des boutiques Bulongo &amp; Mutwanga</p>
+  <div class="sp-bar"><i></i></div>
+  <div class="sp-foot">Chargement des données…</div>
+</div>
+
+<!-- Sprite des badges (vrais badges SVG) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<linearGradient id="gG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe680"/><stop offset=".55" stop-color="#f5b301"/><stop offset="1" stop-color="#c47f00"/></linearGradient>
+<linearGradient id="gB" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6aa8ff"/><stop offset="1" stop-color="#1d4ed8"/></linearGradient>
+<symbol id="seal-gold" viewBox="0 0 24 24"><path d="M22.70 12.00 L22.61 12.42 L22.35 12.81 L21.95 13.18 L21.48 13.50 L21.00 13.79 L20.58 14.06 L20.26 14.33 L20.08 14.63 L20.05 14.97 L20.15 15.38 L20.34 15.84 L20.55 16.36 L20.74 16.90 L20.85 17.42 L20.83 17.90 L20.66 18.29 L20.34 18.57 L19.89 18.74 L19.36 18.80 L18.79 18.79 L18.23 18.74 L17.73 18.71 L17.31 18.74 L17.00 18.88 L16.77 19.14 L16.61 19.52 L16.49 20.01 L16.36 20.55 L16.20 21.10 L15.97 21.59 L15.67 21.96 L15.31 22.18 L14.88 22.22 L14.42 22.09 L13.95 21.83 L13.50 21.48 L13.08 21.12 L12.69 20.79 L12.34 20.58 L12.00 20.50 L11.66 20.58 L11.31 20.79 L10.92 21.12 L10.50 21.48 L10.05 21.83 L9.58 22.09 L9.12 22.22 L8.69 22.18 L8.33 21.96 L8.03 21.59 L7.80 21.10 L7.64 20.55 L7.51 20.01 L7.39 19.52 L7.23 19.14 L7.00 18.88 L6.69 18.74 L6.27 18.71 L5.77 18.74 L5.21 18.79 L4.64 18.80 L4.11 18.74 L3.66 18.57 L3.34 18.29 L3.17 17.90 L3.15 17.42 L3.26 16.90 L3.45 16.36 L3.66 15.84 L3.85 15.38 L3.95 14.97 L3.92 14.63 L3.74 14.33 L3.42 14.06 L3.00 13.79 L2.52 13.50 L2.05 13.18 L1.65 12.81 L1.39 12.42 L1.30 12.00 L1.39 11.58 L1.65 11.19 L2.05 10.82 L2.52 10.50 L3.00 10.21 L3.42 9.94 L3.74 9.67 L3.92 9.37 L3.95 9.03 L3.85 8.62 L3.66 8.16 L3.45 7.64 L3.26 7.10 L3.15 6.58 L3.17 6.10 L3.34 5.71 L3.66 5.43 L4.11 5.26 L4.64 5.20 L5.21 5.21 L5.77 5.26 L6.27 5.29 L6.69 5.26 L7.00 5.12 L7.23 4.86 L7.39 4.48 L7.51 3.99 L7.64 3.45 L7.80 2.90 L8.03 2.41 L8.33 2.04 L8.69 1.82 L9.12 1.78 L9.58 1.91 L10.05 2.17 L10.50 2.52 L10.92 2.88 L11.31 3.21 L11.66 3.42 L12.00 3.50 L12.34 3.42 L12.69 3.21 L13.08 2.88 L13.50 2.52 L13.95 2.17 L14.42 1.91 L14.88 1.78 L15.31 1.82 L15.67 2.04 L15.97 2.41 L16.20 2.90 L16.36 3.45 L16.49 3.99 L16.61 4.48 L16.77 4.86 L17.00 5.12 L17.31 5.26 L17.73 5.29 L18.23 5.26 L18.79 5.21 L19.36 5.20 L19.89 5.26 L20.34 5.43 L20.66 5.71 L20.83 6.10 L20.85 6.58 L20.74 7.10 L20.55 7.64 L20.34 8.16 L20.15 8.62 L20.05 9.03 L20.08 9.37 L20.26 9.67 L20.58 9.94 L21.00 10.21 L21.48 10.50 L21.95 10.82 L22.35 11.19 L22.61 11.58Z" fill="url(#gG)"/><path d="M7.5 12.4l3 3 6-6.3" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="seal-blue" viewBox="0 0 24 24"><path d="M22.70 12.00 L22.61 12.42 L22.35 12.81 L21.95 13.18 L21.48 13.50 L21.00 13.79 L20.58 14.06 L20.26 14.33 L20.08 14.63 L20.05 14.97 L20.15 15.38 L20.34 15.84 L20.55 16.36 L20.74 16.90 L20.85 17.42 L20.83 17.90 L20.66 18.29 L20.34 18.57 L19.89 18.74 L19.36 18.80 L18.79 18.79 L18.23 18.74 L17.73 18.71 L17.31 18.74 L17.00 18.88 L16.77 19.14 L16.61 19.52 L16.49 20.01 L16.36 20.55 L16.20 21.10 L15.97 21.59 L15.67 21.96 L15.31 22.18 L14.88 22.22 L14.42 22.09 L13.95 21.83 L13.50 21.48 L13.08 21.12 L12.69 20.79 L12.34 20.58 L12.00 20.50 L11.66 20.58 L11.31 20.79 L10.92 21.12 L10.50 21.48 L10.05 21.83 L9.58 22.09 L9.12 22.22 L8.69 22.18 L8.33 21.96 L8.03 21.59 L7.80 21.10 L7.64 20.55 L7.51 20.01 L7.39 19.52 L7.23 19.14 L7.00 18.88 L6.69 18.74 L6.27 18.71 L5.77 18.74 L5.21 18.79 L4.64 18.80 L4.11 18.74 L3.66 18.57 L3.34 18.29 L3.17 17.90 L3.15 17.42 L3.26 16.90 L3.45 16.36 L3.66 15.84 L3.85 15.38 L3.95 14.97 L3.92 14.63 L3.74 14.33 L3.42 14.06 L3.00 13.79 L2.52 13.50 L2.05 13.18 L1.65 12.81 L1.39 12.42 L1.30 12.00 L1.39 11.58 L1.65 11.19 L2.05 10.82 L2.52 10.50 L3.00 10.21 L3.42 9.94 L3.74 9.67 L3.92 9.37 L3.95 9.03 L3.85 8.62 L3.66 8.16 L3.45 7.64 L3.26 7.10 L3.15 6.58 L3.17 6.10 L3.34 5.71 L3.66 5.43 L4.11 5.26 L4.64 5.20 L5.21 5.21 L5.77 5.26 L6.27 5.29 L6.69 5.26 L7.00 5.12 L7.23 4.86 L7.39 4.48 L7.51 3.99 L7.64 3.45 L7.80 2.90 L8.03 2.41 L8.33 2.04 L8.69 1.82 L9.12 1.78 L9.58 1.91 L10.05 2.17 L10.50 2.52 L10.92 2.88 L11.31 3.21 L11.66 3.42 L12.00 3.50 L12.34 3.42 L12.69 3.21 L13.08 2.88 L13.50 2.52 L13.95 2.17 L14.42 1.91 L14.88 1.78 L15.31 1.82 L15.67 2.04 L15.97 2.41 L16.20 2.90 L16.36 3.45 L16.49 3.99 L16.61 4.48 L16.77 4.86 L17.00 5.12 L17.31 5.26 L17.73 5.29 L18.23 5.26 L18.79 5.21 L19.36 5.20 L19.89 5.26 L20.34 5.43 L20.66 5.71 L20.83 6.10 L20.85 6.58 L20.74 7.10 L20.55 7.64 L20.34 8.16 L20.15 8.62 L20.05 9.03 L20.08 9.37 L20.26 9.67 L20.58 9.94 L21.00 10.21 L21.48 10.50 L21.95 10.82 L22.35 11.19 L22.61 11.58Z" fill="url(#gB)"/><path d="M7.5 12.4l3 3 6-6.3" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</defs></svg>
+
+<!-- ===== BARRE LATÉRALE (ordinateur uniquement) ===== -->
+<aside class="sidebar" id="sidebar" aria-label="Navigation principale">
+  <div class="side-brand">
+    <img src="image/logo-mark.png" alt="Halid Shop" class="brand-mark">
+    <span>Halid Shop</span>
+  </div>
+  <div class="side-sec">Gestion</div>
+  <nav class="side-nav" id="sideNav"></nav>
+  <div style="margin-top:auto">
+    <div class="side-sec" id="sideShopLabel" style="padding-top:20px"></div>
+  </div>
+</aside>
+
+<!-- ===== TOPBAR ===== -->
+<div class="topbar">
+  <div class="brand">
+    <img src="image/logo-complet-blanc.png" alt="Halid Shop" class="brand-logo">
+  </div>
+  <span class="tb-desktop-title" id="tbTitle">Tableau de bord</span>
+  <div class="d-flex gap-2 align-items-center">
+    <button class="tb-btn" id="notifBtn" aria-label="Notifications" style="position:relative">
+      <i class="fas fa-bell"></i>
+      <span class="nbadge" id="notifBadge" style="display:none;position:absolute;top:-2px;right:-2px"></span>
+    </button>
+    <button class="tb-btn" id="goProfile" aria-label="Profil"><div class="av me-av" style="--s:38px;background:rgba(255,255,255,.25)"></div></button>
+    <button class="tb-btn" id="logoutBtn" aria-label="Déconnexion"><i class="fas fa-sign-out-alt"></i></button>
+  </div>
+</div>
+
+<div class="main">
+
+<!-- ACCUEIL -->
+<section id="section-dashboard" class="page">
+  <div class="hero-red"></div>
+  <div class="pad">
+    <div class="card-w float">
+      <div class="who">
+        <div><b id="dName"></b><small id="dRole"></small></div>
+        <button class="link-b" data-go="profile">Gérer mon compte</button>
+      </div>
+      <div class="stats3">
+        <div><b id="stat-units">0</b><span>Unités vendues</span></div>
+        <div><b id="stat-am">0</b><span>Rapports Airtel</span></div>
+        <div><b id="stat-all">0</b><span>Rapports du jour</span></div>
+      </div>
+      <div class="btn2">
+        <button class="btn-pink" id="qaReport"><i class="fas fa-file-circle-plus me-2"></i>Nouveau rapport</button>
+        <button class="btn-pink" data-go="reports"><i class="fas fa-list me-2"></i>Rapports</button>
+      </div>
+    </div>
+    <div class="card-w money">
+      <h6><i class="fas fa-wallet me-2"></i>Ventes du jour — <span id="mShopName"></span></h6>
+      <div class="row-m"><span>USD</span><b id="mUsd">XXXXXX</b></div>
+      <div class="row-m"><span>FCFA</span><b id="mFc">XXXXXX</b></div>
+      <button class="eye" id="eyeBtn" aria-label="Afficher"><i class="fas fa-eye"></i></button>
+    </div>
+    <div class="sec-h"><span>Actions rapides</span></div>
+    <div class="card-w"><div class="grid4" id="quick"></div></div>
+  </div>
+</section>
+
+<!-- RAPPORTS -->
+<section id="section-reports" class="page pad pt-3">
+  <div class="sec-h"><span id="reportsTitle">Rapports</span>
+    <div class="d-flex gap-2 align-items-center">
+      <button class="btn-ghost" id="btnPdfList" title="Télécharger la liste en PDF"><i class="fas fa-file-pdf me-1"></i>PDF</button>
+      <button class="btn-red" id="btnCreateReport" style="display:none"><i class="fas fa-plus me-1"></i>Nouveau</button>
+    </div>
+  </div>
+  <div class="card-w mb-3">
+    <div class="seg mb-2" id="repPeriodSeg">
+      <button data-p="today" class="on">Aujourd'hui</button>
+      <button data-p="week">Cette semaine</button>
+      <button data-p="month">Ce mois</button>
+      <button data-p="all">Tout</button>
+    </div>
+    <div class="d-flex gap-2 flex-wrap align-items-end">
+      <div class="flex-fill" style="min-width:130px">
+        <label class="form-label small fw-bold mb-1">Boutique</label>
+        <select class="form-select form-select-sm" id="repShopFilter">
+          <option value="">Toutes les boutiques</option>
+        </select>
+      </div>
+      <div class="flex-fill" style="min-width:130px">
+        <label class="form-label small fw-bold mb-1">Du</label>
+        <input type="date" class="form-control form-control-sm" id="repFrom">
+      </div>
+      <div class="flex-fill" style="min-width:130px">
+        <label class="form-label small fw-bold mb-1">Au</label>
+        <input type="date" class="form-control form-control-sm" id="repTo">
+      </div>
+    </div>
+  </div>
+  <div class="card-w" id="reportsListContainer"></div>
+</section>
+
+<!-- FINANCE / CAISSE -->
+<section id="section-finance" class="page pad pt-3">
+  <div class="sec-h"><span>Finance &amp; Caisse</span>
+    <div class="d-flex gap-2">
+      <button class="btn-ghost" id="btnPdfFinance"><i class="fas fa-file-pdf me-1"></i>PDF</button>
+      <button class="btn-red" id="btnNewMovement"><i class="fas fa-plus me-1"></i>Mouvement</button>
+    </div>
+  </div>
+  <div class="card-w mb-3">
+    <div class="d-flex gap-2 flex-wrap align-items-end">
+      <div class="flex-fill" style="min-width:140px">
+        <label class="form-label small fw-bold mb-1">Boutique</label>
+        <select class="form-select form-select-sm" id="finShop"></select>
+      </div>
+      <div class="flex-fill" style="min-width:130px">
+        <label class="form-label small fw-bold mb-1">Du</label>
+        <input type="date" class="form-control form-control-sm" id="finFrom">
+      </div>
+      <div class="flex-fill" style="min-width:130px">
+        <label class="form-label small fw-bold mb-1">Au</label>
+        <input type="date" class="form-control form-control-sm" id="finTo">
+      </div>
+    </div>
+  </div>
+  <div class="fin-grid">
+    <div>
+      <div class="fin-hero">
+        <small>Solde de caisse</small>
+        <b id="finBalanceFc">0 FCFA</b>
+        <div class="fin-sub">
+          <span class="ok" id="finInFc">Entrées : 0</span>
+          <span class="neg" id="finOutFc">Sorties : 0</span>
+        </div>
+        <div class="fin-sub" style="margin-top:4px">
+          <span id="finBalanceUsd">0 USD</span>
+        </div>
+      </div>
+      <div class="fin-kpis">
+        <div class="fin-kpi"><span>Entrées FCFA</span><b id="kpiInFc">0</b></div>
+        <div class="fin-kpi"><span>Sorties FCFA</span><b id="kpiOutFc">0</b></div>
+        <div class="fin-kpi"><span>Entrées USD</span><b id="kpiInUsd">0</b></div>
+        <div class="fin-kpi"><span>Sorties USD</span><b id="kpiOutUsd">0</b></div>
+      </div>
+      <div class="card-w">
+        <div class="sec-h" style="margin-top:0"><span>Derniers mouvements</span></div>
+        <div id="finMovements"></div>
+      </div>
+    </div>
+    <div>
+      <div class="card-w">
+        <div class="sec-h" style="margin-top:0"><span>Transferts d'unités</span>
+          <button class="btn-red" id="btnNewTransfer" style="padding:5px 12px;font-size:.78rem"><i class="fas fa-plus me-1"></i>Transférer</button>
+        </div>
+        <p class="text-muted small mb-2">Sortie d'unités de <b>Bulongo</b> (maison mère) vers <b>Mutwanga</b>.</p>
+        <div id="transfersList"></div>
+      </div>
+      <div class="card-w">
+        <div class="sec-h" style="margin-top:0"><span>Répartition par catégorie</span></div>
+        <div id="finCategories"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- MANQUANTS -->
+<section id="section-shortages" class="page pad pt-3">
+  <div class="sec-h"><span>Manquants &amp; pertes</span>
+    <button class="btn-red" id="btnNewShortage"><i class="fas fa-plus me-1"></i>Déclarer</button>
+  </div>
+  <div class="card-w mb-3">
+    <p class="text-muted small mb-2" style="margin-top:-4px">
+      Tout écart entre le stock/la caisse et ce qui est déclaré doit être enregistré <b>et justifié</b>.
+    </p>
+    <div class="d-flex gap-2 flex-wrap align-items-end">
+      <div class="flex-fill" style="min-width:140px">
+        <label class="form-label small fw-bold mb-1">Boutique</label>
+        <select class="form-select form-select-sm" id="shShop"></select>
+      </div>
+      <div class="flex-fill" style="min-width:130px">
+        <label class="form-label small fw-bold mb-1">Du</label>
+        <input type="date" class="form-control form-control-sm" id="shFrom">
+      </div>
+      <div class="flex-fill" style="min-width:130px">
+        <label class="form-label small fw-bold mb-1">Au</label>
+        <input type="date" class="form-control form-control-sm" id="shTo">
+      </div>
+    </div>
+  </div>
+  <div class="fin-kpis mb-3">
+    <div class="fin-kpi"><span>Unités manquantes</span><b id="shKpiUnits">0</b></div>
+    <div class="fin-kpi"><span>Argent (FCFA)</span><b id="shKpiFc">0</b></div>
+    <div class="fin-kpi"><span>Argent (USD)</span><b id="shKpiUsd">0</b></div>
+    <div class="fin-kpi"><span>Déclarations</span><b id="shKpiCount">0</b></div>
+  </div>
+  <div class="card-w" id="shortagesList"></div>
+</section>
+
+<!-- NOTIFICATIONS -->
+<section id="section-notifications" class="page pad pt-3">
+  <div class="sec-h"><span>Boîte de notifications</span>
+    <button class="btn-ghost" id="btnMarkAllRead"><i class="fas fa-check-double me-1"></i>Tout lire</button>
+  </div>
+  <div class="card-w" id="notifList"></div>
+</section>
+
+<!-- COMPTES -->
+<section id="section-users" class="page pad pt-3">
+  <div class="sec-h"><span>Comptes</span><button class="btn-red" id="btnOpenCreateUser"><i class="fas fa-user-plus me-1"></i>Créer</button></div>
+  <div class="card-w mb-3">
+    <div class="seg" id="userShopFilter">
+      <button data-shop="" class="on">Tous</button>
+      <button data-shop="bulongo">Bulongo</button>
+      <button data-shop="mutwanga">Mutwanga</button>
+    </div>
+  </div>
+  <div class="card-w" id="usersListContainer"></div>
+</section>
+
+<!-- PROFIL -->
+<section id="section-profile" class="page">
+  <div class="p-hero">
+    <svg class="poly" viewBox="0 0 400 250" preserveAspectRatio="none"><rect width="400" height="250" fill="#a65a00"/>
+      <polygon points="0,0 120,0 60,130 0,150" fill="#238a73"/><polygon points="120,0 230,0 190,120 60,130" fill="#2f7d6c"/>
+      <polygon points="230,0 330,0 300,110 190,120" fill="#7a7340"/><polygon points="330,0 400,0 400,100 300,110" fill="#a8520a"/>
+      <polygon points="0,150 60,130 120,250 0,250" fill="#2a7060"/><polygon points="60,130 190,120 160,250 120,250" fill="#667a4c"/>
+      <polygon points="190,120 300,110 280,250 160,250" fill="#9b6414"/><polygon points="300,110 400,100 400,250 280,250" fill="#b03a14"/></svg>
+    <div class="in">
+      <div class="p-av" id="avBtn" role="button" aria-label="Changer la photo"><div class="av me-av"></div><span class="cam"><i class="fas fa-camera"></i></span></div>
+      <h4 id="pName"></h4>
+      <div id="pBadge" class="my-1"></div>
+      <small id="pUser"></small>
+    </div>
+  </div>
+  <div class="pad">
+    <input type="file" id="avatarInput" accept="image/*" hidden>
+    <div class="rows">
+      <button class="row-i" id="rowPhoto"><i class="far fa-image"></i>Changer la photo de profil<i class="fas fa-chevron-right chev"></i></button>
+      <button class="row-i" id="rowName"><i class="far fa-id-card"></i>Modifier mon nom<i class="fas fa-chevron-right chev"></i></button>
+      <button class="row-i" id="rowPwd"><i class="fas fa-key"></i>Mot de passe<i class="fas fa-chevron-right chev"></i></button>
+      <button class="row-i" id="rowRemove"><i class="far fa-trash-can"></i>Supprimer la photo<i class="fas fa-chevron-right chev"></i></button>
+      <button class="row-i" id="rowExport"><i class="fas fa-download"></i>Sauvegarder la base (.sqlite)<i class="fas fa-chevron-right chev"></i></button>
+      <button class="row-i" id="rowLogout"><i class="fas fa-arrow-right-from-bracket"></i>Déconnexion<i class="fas fa-chevron-right chev"></i></button>
+    </div>
+  </div>
+</section>
+
+</div>
+
+<div class="nav-b" id="bottomNav"></div>
+<div class="toasts" id="toasts"></div>
+
+<!-- ===== MODALE COMPTE ===== -->
+<div class="modal fade" id="userModal" tabindex="-1"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+  <div class="modal-header border-0 pb-0"><h6 class="modal-title fw-bold" id="userModalTitle">Créer un compte</h6><button class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body">
+    <input type="hidden" id="editUserId">
+    <label class="form-label small fw-bold">Nom complet</label><input class="form-control mb-2" id="newFullName" placeholder="Ex : Jean Mukendi" autocomplete="off">
+    <label class="form-label small fw-bold">Identifiant de connexion</label><input class="form-control mb-2" id="newUsername" placeholder="Ex : jean" autocapitalize="none" autocomplete="off">
+
+    <!-- Boutique : obligatoire, détermine les rapports et la caisse vus -->
+    <label class="form-label small fw-bold">Boutique <span class="text-danger">*</span></label>
+    <select class="form-select mb-1" id="newShop">
+      <option value="bulongo">Shop Bulongo (maison mère)</option>
+      <option value="mutwanga">Shop Mutwanga (succursale)</option>
+    </select>
+    <small class="text-muted d-block mb-2">Ses rapports et ses montants seront rattachés à cette boutique.</small>
+
+    <label class="form-label small fw-bold" id="pwLabel">Mot de passe temporaire</label>
+    <div class="input-group mb-2"><input class="form-control" id="newPassword" placeholder="Min. 6 caractères" autocomplete="off"><button class="btn btn-outline-secondary" type="button" id="genPwd" title="Générer"><i class="fas fa-wand-magic-sparkles"></i></button></div>
+    <small class="text-muted d-block mb-2" id="pwHint">L'utilisateur devra le changer à sa première connexion.</small>
+    <label class="form-label small fw-bold">Rôle</label>
+    <select class="form-select mb-3" id="newRole"><option value="worker">Travailleur</option><option value="admin">Administrateur</option></select>
+    <label class="form-label small fw-bold text-muted text-uppercase">Permissions</label>
+    <div id="permList"></div>
+    <button class="btn btn-sm btn-outline-danger w-100 mt-3" id="toggleBlock" style="display:none"></button>
+  </div>
+  <div class="modal-footer border-0 pt-0"><button class="btn btn-light" data-bs-dismiss="modal">Annuler</button><button class="btn-red" id="saveUserBtn">Enregistrer</button></div>
+</div></div></div>
+
+<!-- ===== MODALE MOUVEMENT DE CAISSE ===== -->
+<div class="modal fade" id="cashModal" tabindex="-1"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+  <div class="modal-header border-0 pb-0">
+    <h6 class="modal-title fw-bold">Nouveau mouvement de caisse</h6><button class="btn-close" data-bs-dismiss="modal"></button>
+  </div>
+  <div class="modal-body">
+    <label class="form-label small fw-bold">Sens du mouvement</label>
+    <div class="seg w-100 mb-3" id="cashDirection" style="display:flex">
+      <button type="button" data-d="in" style="flex:1"><i class="fas fa-arrow-down me-1"></i>Entrée</button>
+      <button type="button" data-d="out" class="on" style="flex:1"><i class="fas fa-arrow-up me-1"></i>Sortie</button>
+    </div>
+    <label class="form-label small fw-bold">Boutique <span class="text-danger">*</span></label>
+    <select class="form-select mb-2" id="cashShop"></select>
+    <label class="form-label small fw-bold">Catégorie <span class="text-danger">*</span></label>
+    <select class="form-select mb-2" id="cashCategory"></select>
+    <label class="form-label small fw-bold">Montant <span class="text-danger">*</span></label>
+    <div class="input-group mb-2">
+      <input class="form-control" id="cashAmount" inputmode="decimal" placeholder="0">
+      <select class="form-select" id="cashCurrency" style="max-width:110px"><option value="FCFA">FCFA</option><option value="USD">USD</option></select>
+    </div>
+    <!-- Bénéficiaire : obligatoire pour salaires / actionnaires / primes / avances -->
+    <div id="beneficiaryBlock" class="hidden">
+      <label class="form-label small fw-bold">Bénéficiaire <span class="text-danger">*</span></label>
+      <div class="input-group mb-1">
+        <input class="form-control" id="cashBeneficiary" placeholder="Nom de la personne payée" list="beneficiaryList" autocomplete="off">
+        <datalist id="beneficiaryList"></datalist>
+      </div>
+      <small class="text-muted d-block mb-2" id="beneficiaryHint">Indiquez à qui l'argent est versé.</small>
+    </div>
+
+    <label class="form-label small fw-bold">Date <span class="text-danger">*</span></label>
+    <input type="date" class="form-control mb-2" id="cashDate">
+    <label class="form-label small fw-bold">Motif / justification <span class="text-danger">*</span></label>
+    <textarea class="form-control mb-2" id="cashReason" rows="2" placeholder="Ex : salaires du personnel de décembre"></textarea>
+    <label class="form-label small fw-bold">Référence (facultatif)</label>
+    <input class="form-control" id="cashRef" placeholder="N° de reçu, transaction Airtel…">
+  </div>
+  <div class="modal-footer border-0 pt-0"><button class="btn btn-light" data-bs-dismiss="modal">Annuler</button><button class="btn-red" id="saveCashBtn">Enregistrer</button></div>
+</div></div></div>
+
+<!-- ===== MODALE TRANSFERT D'UNITÉS ===== -->
+<div class="modal fade" id="transferModal" tabindex="-1"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+  <div class="modal-header border-0 pb-0">
+    <h6 class="modal-title fw-bold">Transfert d'unités</h6><button class="btn-close" data-bs-dismiss="modal"></button>
+  </div>
+  <div class="modal-body">
+    <div class="alert alert-warning py-2 px-3 small mb-3">
+      <i class="fas fa-info-circle me-1"></i>
+      Le transfert <b>diminue le stock de Bulongo</b> et <b>ravitaille Mutwanga</b>. Il apparaît dans les rapports PDF.
+    </div>
+    <label class="form-label small fw-bold">De</label>
+    <select class="form-select mb-2" id="trFrom"><option value="bulongo">Shop Bulongo (maison mère)</option></select>
+    <label class="form-label small fw-bold">Vers</label>
+    <select class="form-select mb-2" id="trTo"><option value="mutwanga">Shop Mutwanga</option></select>
+    <label class="form-label small fw-bold">Type d'unité</label>
+    <select class="form-select mb-2" id="trUnitType"><option>MV</option><option>20U</option><option>50U</option></select>
+    <label class="form-label small fw-bold">Quantité <span class="text-danger">*</span></label>
+    <input class="form-control mb-2" id="trQty" inputmode="numeric" placeholder="0">
+    <label class="form-label small fw-bold">Valeur unitaire (FCFA)</label>
+    <input class="form-control mb-2" id="trUnitValue" inputmode="decimal" placeholder="0">
+    <label class="form-label small fw-bold">Date <span class="text-danger">*</span></label>
+    <input type="date" class="form-control mb-2" id="trDate">
+    <label class="form-label small fw-bold">Justification</label>
+    <textarea class="form-control" id="trReason" rows="2" placeholder="Ex : ravitaillement hebdomadaire de Mutwanga"></textarea>
+  </div>
+  <div class="modal-footer border-0 pt-0"><button class="btn btn-light" data-bs-dismiss="modal">Annuler</button><button class="btn-red" id="saveTransferBtn">Transférer</button></div>
+</div></div></div>
+
+<!-- ===== MODALE MANQUANT ===== -->
+<div class="modal fade" id="shortageModal" tabindex="-1"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+  <div class="modal-header border-0 pb-0">
+    <h6 class="modal-title fw-bold">Déclarer un manquant</h6><button class="btn-close" data-bs-dismiss="modal"></button>
+  </div>
+  <div class="modal-body">
+    <div class="alert alert-warning py-2 px-3 small mb-3">
+      <i class="fas fa-info-circle me-1"></i>
+      Un manquant <b>doit</b> être justifié. Cela protège l'employé comme le propriétaire.
+    </div>
+    <label class="form-label small fw-bold">Boutique <span class="text-danger">*</span></label>
+    <select class="form-select mb-2" id="shKindShop"></select>
+    <label class="form-label small fw-bold">Type de manquant <span class="text-danger">*</span></label>
+    <select class="form-select mb-2" id="shKind"></select>
+    <div id="shQtyBlock">
+      <label class="form-label small fw-bold">Quantité manquante <span class="text-danger">*</span></label>
+      <input class="form-control mb-2" id="shQty" inputmode="numeric" placeholder="0">
+    </div>
+    <div id="shAmountBlock" class="hidden">
+      <label class="form-label small fw-bold">Montant manquant <span class="text-danger">*</span></label>
+      <div class="input-group mb-2">
+        <input class="form-control" id="shAmount" inputmode="decimal" placeholder="0">
+        <select class="form-select" id="shCurrency" style="max-width:110px"><option value="FCFA">FCFA</option><option value="USD">USD</option></select>
+      </div>
+    </div>
+    <label class="form-label small fw-bold">Cause</label>
+    <select class="form-select mb-2" id="shCause"></select>
+    <label class="form-label small fw-bold">Responsable / personne concernée</label>
+    <input class="form-control mb-2" id="shResponsible" placeholder="Nom (facultatif)" autocomplete="off">
+    <label class="form-label small fw-bold">Date <span class="text-danger">*</span></label>
+    <input type="date" class="form-control mb-2" id="shDate">
+    <label class="form-label small fw-bold">Justification <span class="text-danger">*</span></label>
+    <textarea class="form-control" id="shJustification" rows="3" placeholder="Expliquez précisément ce qui s'est passé"></textarea>
+  </div>
+  <div class="modal-footer border-0 pt-0"><button class="btn btn-light" data-bs-dismiss="modal">Annuler</button><button class="btn-red" id="saveShortageBtn">Enregistrer</button></div>
+</div></div></div>
+
+<!-- ===== MODALE NOM ===== -->
+<div class="modal fade" id="nameModal" tabindex="-1"><div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+  <div class="modal-header border-0 pb-0"><h6 class="modal-title fw-bold">Modifier mon nom</h6><button class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body"><input class="form-control" id="editFullName" placeholder="Nom complet"></div>
+  <div class="modal-footer border-0 pt-0"><button class="btn btn-light" data-bs-dismiss="modal">Annuler</button><button class="btn-red" id="saveNameBtn">Enregistrer</button></div>
+</div></div></div>
+
+<!-- ===== MODALE MOT DE PASSE ===== -->
+<div class="modal fade" id="pwdModal" tabindex="-1"><div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+  <div class="modal-header border-0 pb-0"><h6 class="modal-title fw-bold">Changer le mot de passe</h6><button class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body">
+    <div class="field mb-2"><input type="password" class="form-control" id="pwOld" placeholder="Mot de passe actuel" autocomplete="current-password"><button class="tg" type="button"><i class="fas fa-eye"></i></button></div>
+    <div class="field mb-1"><input type="password" class="form-control" id="pwNew" placeholder="Nouveau mot de passe" autocomplete="new-password"><button class="tg" type="button"><i class="fas fa-eye"></i></button></div>
+    <div class="bar mb-2"><i id="pwBar"></i></div>
+    <div class="field"><input type="password" class="form-control" id="pwNew2" placeholder="Confirmer le nouveau mot de passe" autocomplete="new-password"><button class="tg" type="button"><i class="fas fa-eye"></i></button></div>
+  </div>
+  <div class="modal-footer border-0 pt-0"><button class="btn btn-light" data-bs-dismiss="modal">Annuler</button><button class="btn-red" id="savePwdBtn">Mettre à jour</button></div>
+</div></div></div>
+
+<!-- ===== MODALE CHOIX DU RAPPORT PDF ===== -->
+<div class="modal fade" id="pdfModal" tabindex="-1"><div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+  <div class="modal-header border-0 pb-0"><h6 class="modal-title fw-bold">Générer un rapport PDF</h6><button class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body">
+    <label class="form-label small fw-bold">Type de rapport</label>
+    <div class="seg w-100 mb-3" id="pdfKind" style="display:flex">
+      <button type="button" data-k="daily" style="flex:1">Journalier</button>
+      <button type="button" data-k="week" class="on" style="flex:1">Hebdomadaire</button>
+      <button type="button" data-k="period" style="flex:1">Période</button>
+    </div>
+    <label class="form-label small fw-bold">Boutique</label>
+    <select class="form-select mb-2" id="pdfShop"></select>
+    <div class="row g-2 mb-2" id="pdfRange">
+      <div class="col-6"><label class="form-label small fw-bold">Du</label><input type="date" class="form-control" id="pdfFrom"></div>
+      <div class="col-6"><label class="form-label small fw-bold">Au</label><input type="date" class="form-control" id="pdfTo"></div>
+    </div>
+    <small class="text-muted d-block">Le nom de l'auteur et la boutique sont imprimés sur le PDF.</small>
+  </div>
+  <div class="modal-footer border-0 pt-0">
+    <button class="btn btn-light" data-bs-dismiss="modal">Annuler</button>
+    <button class="btn-red" id="pdfGenerateBtn"><i class="fas fa-file-pdf me-1"></i>Générer</button>
+  </div>
+</div></div></div>
+
+<script src="splash.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
+<script src="db.js"></script>
+<script src="report-wizard.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="pdf.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
