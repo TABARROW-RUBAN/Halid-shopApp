@@ -1,5 +1,54 @@
 # Journal des modifications
 
+## Version 14 — décembre 2026
+
+### Les modifications de compte se synchronisent enfin
+
+**Symptôme signalé** : « je change le nom du compte, ça ne change pas sur le
+2e appareil ; j'ajoute un compte, il n'est pas reconnu ailleurs ».
+
+**Cause** : lors de la fusion, un compte déjà présent localement était
+**ignoré**, même si sa version distante était plus récente. Seules les
+créations passaient. Les colonnes `updated_at` / `deleted_at` manquaient, il
+était donc impossible de savoir quelle version était la plus récente.
+
+**Correction** :
+- Colonnes `updated_at` et `deleted_at` ajoutées à `users` (migration
+  automatique).
+- Chaque modification de compte est horodatée : nom, rôle, boutique,
+  permissions, mot de passe, blocage/déblocage.
+- À la fusion, la version la plus récente gagne (`db.js`, bloc `users`).
+- Un compte créé ou modifié est publié **immédiatement**, sans attendre.
+
+### La synchronisation ne dépend plus de l'ouverture de session
+
+**Symptôme signalé** : « 2 espaces différents, 2 applications différentes ».
+
+**Cause** : la synchronisation automatique ne démarrait qu'**après une
+connexion réussie**, et seulement toutes les 90 secondes. Un appareil resté
+sur l'écran de connexion ne publiait et ne recevait **rien**.
+
+**Correction** :
+- `scheduleSync()` : toute écriture (rapport, caisse, transfert, manquant,
+  compte) déclenche une publication, regroupée sur 8 secondes.
+- `dbRun()` et `dbRunAndSave()` préviennent la synchronisation
+  (`notifyDataChanged`), donc **aucune saisie n'est oubliée**.
+- Cadence portée de 90 s à **20 s**.
+- Resynchronisation au retour au premier plan (`visibilitychange`) et au
+  focus de la fenêtre — indispensable sur mobile, où les minuteurs sont
+  gelés en arrière-plan.
+
+### Tests
+
+| Suite | Résultat |
+|---|---|
+| **Scénario réel** (nom modifié, compte créé, caisse saisie, 3e appareil) | **9/9** |
+| Synchronisation complète (neuf, bidirectionnel, anti-perte) | **29/29** |
+| Nom d'équipe | **5/5** |
+| Non-régression métier | **8/8** |
+
+---
+
 ## Version 13 — décembre 2026
 
 ### Zéro réglage : l'application connaît son serveur

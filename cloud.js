@@ -28,8 +28,8 @@
   'use strict';
 
   /* Une synchronisation automatique ne doit pas écrire sans arrêt. */
-  const MIN_PUSH_INTERVAL_MS = 15 * 1000;
-  const AUTO_REFRESH_MS = 90 * 1000;
+  const MIN_PUSH_INTERVAL_MS = 8 * 1000;
+  const AUTO_REFRESH_MS = 20 * 1000;
 
   let running = false;
   let lastPush = 0;
@@ -529,6 +529,23 @@
     };
   }
 
+  /* ---------------- Publication immédiate ----------------
+     Dès qu'une donnée change (rapport, caisse, transfert, manquant, compte),
+     on publie sans attendre. C'est ce qui fait que les autres appareils
+     voient le changement en quelques secondes et non en plusieurs minutes.
+     Les appels rapprochés sont regroupés (un seul envoi toutes les 8 s). */
+
+  let pendingTimer = null;
+
+  function scheduleSync(delayMs) {
+    if (!isConfigured()) return;
+    if (pendingTimer) return;                 // déjà programmé
+    pendingTimer = setTimeout(() => {
+      pendingTimer = null;
+      syncNow({ silent: true }).catch(() => {});
+    }, typeof delayMs === 'number' ? delayMs : 900);
+  }
+
   /* ---------------- Interface ---------------- */
 
   function notifyUi(result) {
@@ -549,14 +566,14 @@
     if (started || !isConfigured()) return;
     started = true;
 
-    setTimeout(() => { syncNow({ silent: false }); }, 3000);
+    setTimeout(() => { syncNow({ silent: false }); }, 1500);
 
     setInterval(() => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
-        syncNow({ silent: false });
-      }
+      if (navigator.onLine) syncNow({ silent: false });
     }, AUTO_REFRESH_MS);
 
+    /* Les navigateurs mobiles suspendent les minuteurs quand l'application
+       passe en arrière-plan. On resynchronise donc dès qu'elle revient. */
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && navigator.onLine) {
         syncNow({ silent: false });
@@ -564,6 +581,7 @@
     });
 
     window.addEventListener('online', () => { syncNow({ silent: false }); });
+    window.addEventListener('focus', () => { syncNow({ silent: true }); });
   }
 
   window.HalidCloud = {
@@ -572,7 +590,7 @@
     slugify, urlFromCode, setCode, getCode, needsSetup, markJoined, BUILT_IN_URL,
     status, lastSyncAt,
     /* actions */
-    syncNow, pullMerge, pushMine, startAuto,
+    syncNow, pullMerge, pushMine, startAuto, scheduleSync,
     publishSnapshot, fetchSnapshot, bootstrapIfEmpty,
     deviceId, explain, normalizePack, packFromNode, rowsFrom
   };
