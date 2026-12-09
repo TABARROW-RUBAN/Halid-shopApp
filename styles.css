@@ -771,3 +771,63 @@ html.pwa-standalone body {
 }
 .row-hint i { color: var(--red); margin-top: 2px; font-size: 0.85rem; flex-shrink: 0; }
 .row-hint b { color: var(--text); }
+
+/* ============================================================
+   Mon profil : carte de synchronisation automatique
+   ============================================================ */
+.sync-card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+  margin: 10px 0 12px;
+}
+.sc-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.sc-dot {
+  width: 10px; height: 10px; border-radius: 50%;
+  background: #c3c9d4; flex-shrink: 0;
+}
+.sc-dot.on {
+  background: #16a34a;
+  box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.15);
+  animation: scPulse 2.4s ease-in-out infinite;
+}
+.sc-dot.err { background: #dc2626; box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.15); }
+@keyframes scPulse {
+  0%, 100% { box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.15); }
+  50% { box-shadow: 0 0 0 7px rgba(22, 163, 74, 0.05); }
+}
+.sc-title { font-weight: 800; font-size: 0.86rem; color: var(--text); }
+.sc-sub { font-size: 0.72rem; color: #8b93a3; margin-top: 1px; }
+.sc-refresh {
+  margin-left: auto; border: 0; background: #f2f4f8; color: #5b6475;
+  width: 32px; height: 32px; border-radius: 9px; flex-shrink: 0;
+  display: grid; place-items: center; font-size: 0.82rem;
+}
+.sc-refresh:active { background: #e6e9f0; }
+.sc-refresh.spin i { animation: scSpin 0.8s linear infinite; }
+@keyframes scSpin { to { transform: rotate(360deg); } }
+
+.sc-help { font-size: 0.75rem; line-height: 1.5; color: #5b6475; margin-bottom: 10px; }
+
+.sc-info {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 0.76rem; padding: 7px 0;
+  border-bottom: 1px dashed var(--line);
+  color: #5b6475;
+}
+.sc-info:last-of-type { border-bottom: 0; }
+.sc-info b { color: var(--text); font-weight: 700; }
+
+.row-link {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  width: 100%; border: 0; background: none;
+  color: #5b6475; font-size: 0.74rem; font-weight: 600;
+  padding: 10px 0 2px; margin-top: 6px;
+}
+.row-link i { color: var(--red); }
+.btn-outline-red {
+  background: #fff; border: 1px solid var(--red); color: var(--red);
+  border-radius: 10px; padding: 9px 12px; font-weight: 700; font-size: 0.8rem;
+}
+.btn-outline-red:active { background: #fdeced; }

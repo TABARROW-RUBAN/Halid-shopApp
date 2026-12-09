@@ -5,7 +5,7 @@
      - CDN, images, polices    : cache d'abord
    Un fichier absent ne doit JAMAIS bloquer l'installation.
    ============================================================ */
-const CACHE_VERSION = 'halid-shop-v9';
+const CACHE_VERSION = 'halid-shop-v10';
 
 const CACHE_URLS = [
   './',
@@ -15,6 +15,7 @@ const CACHE_URLS = [
   './styles.css',
   './splash.js',
   './db.js',
+  './cloud.js',
   './app.js',
   './report-wizard.js',
   './pdf.js',

@@ -1,5 +1,60 @@
 # Journal des modifications
 
+## Version 9 — décembre 2026
+
+### Synchronisation AUTOMATIQUE entre appareils
+
+Le transfert manuel par fichier était trop lourd à l'usage. Il est remplacé
+par une vraie synchronisation automatique.
+
+**Fonctionnement** (`cloud.js`, nouveau) : l'application utilise un espace de
+stockage en ligne gratuit (Firebase Realtime Database, sans carte bancaire)
+comme boîte aux lettres commune.
+
+- Chaque appareil dépose ses nouveautés dans **sa propre case**
+  (`/halid/boxes/<APPAREIL>`), donc personne n'écrase personne.
+- À la lecture, les données des autres appareils sont **fusionnées** avec
+  `mergeSyncPack()` — la même logique éprouvée que pour le transfert par
+  fichier.
+- Les cases sont lues en **une seule requête** (`/halid/boxes.json`).
+- Synchronisation au lancement, toutes les 90 s, au retour sur l'application
+  et au retour du réseau. Un bouton permet de forcer.
+
+**Ce qui n'est pas envoyé** : les mots de passe (seules des empreintes non
+réversibles sont stockées) et les photos de profil (trop lourdes pour
+l'offre gratuite).
+
+**Interface** : une carte « Synchronisation » dans *Mon profil*, avec un
+point d'état (vert / rouge / gris), le nombre d'appareils connectés, l'heure
+de la dernière synchronisation, un bouton de synchronisation immédiate et un
+bouton de déconnexion. L'ancien transfert par fichier reste disponible en
+dessous, en secours.
+
+### Bugs corrigés pendant le développement
+
+- `syncDeviceId()` renvoyait la **ligne** SQL complète au lieu de la valeur :
+  l'identifiant transmis devenait `[object Object]` et toutes les cases se
+  seraient écrasées entre elles. Il lit maintenant `row.value` et vérifie que
+  c'est bien un texte.
+- `markSyncExported()` n'était pas exposé par `window.HalidDB`, ce qui
+  faisait échouer chaque envoi.
+- `mergeSyncPack()` a été extrait de `importSyncFile()` pour être réutilisé
+  par le transfert par fichier **et** par la synchronisation automatique.
+
+### Tests
+
+- Synchronisation automatique : **20/20** sur deux bases sql.js séparées avec
+  un faux serveur Firebase (échange dans les deux sens, absence de doublons,
+  identifiant stable, mauvaises adresses rejetées avec message en français).
+- Fusion par fichier : **20/20**.
+- Non-régression métier : **8/8**.
+
+⚠️ **Sécurité** : l'adresse de la base est le seul secret. Elle ne doit être
+communiquée qu'aux appareils du propriétaire. Documenté dans
+`docs/GUIDE-SYNCHRONISATION.md`.
+
+---
+
 ## Version 8 — décembre 2026
 
 ### 1. Synchronisation entre appareils : elle FUSIONNE, elle n'écrase plus
