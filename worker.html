@@ -167,7 +167,9 @@
   /* ---------- Rapports ---------- */
   function refresh() {
     const today = ReportWizard.todayStr();
-    const rows = HalidDB.all('SELECT id,shop,type,report_date,data_json FROM reports WHERE user_id = ? ORDER BY report_date DESC, id DESC LIMIT 30', [me.id]);
+    /* Tous les rapports de la boutique, pas seulement les siens : chacun
+       doit pouvoir lire le travail de ses collègues et de l'admin. */
+    const rows = HalidDB.all('SELECT id,shop,type,report_date,data_json FROM reports WHERE shop = ? ORDER BY report_date DESC, id DESC LIMIT 30', [me.shop || 'bulongo']);
     let u = 0, a = 0, n = 0;
     rows.filter(r => r.report_date === today).forEach(r => {
       n++;
@@ -261,7 +263,7 @@
   $('notifBtn').onclick = () => show('notifications');
   $('btnPdfMine').onclick = () => {
     ensurePdfLogo();
-    const rows = HalidDB.all('SELECT r.*, u.full_name FROM reports r LEFT JOIN users u ON u.id=r.user_id WHERE r.user_id = ? ORDER BY r.report_date DESC LIMIT 100', [me.id]);
+    const rows = HalidDB.all('SELECT r.*, u.full_name FROM reports r LEFT JOIN users u ON u.id=r.user_id WHERE r.shop = ? ORDER BY r.report_date DESC LIMIT 100', [me.shop || 'bulongo']);
     const doc = window.ShopPDF.list({
       shopLabel: HalidDB.shopLabel(me.shop),
       title: 'Mes rapports',

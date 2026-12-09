@@ -1,5 +1,87 @@
 # Journal des modifications
 
+## Version 21 — décembre 2026
+
+### TOUT le monde voit TOUT
+
+**Rapports.** Un rapport, quel que soit son auteur, est désormais visible par
+tous les comptes, sur toutes les boutiques. Avant, un travailleur ne voyait
+que **ses propres** rapports : il ne pouvait donc jamais voir ce que faisait
+l'administrateur ni ses collègues. C'est la cause directe du « les rapports
+ne s'affichent pas partout ». Seul l'admin suprême avait la vision complète.
+
+La page des travailleurs (`worker.html`) est alignée : elle affiche les
+rapports de la boutique, plus seulement les siens.
+
+**Notifications.** Toute action produit maintenant une notification visible
+sur **chaque appareil** :
+
+| Action | Notification | Mène vers |
+|---|---|---|
+| Rapport soumis | « Nouveau rapport » + auteur + boutique | **la fiche du rapport** |
+| Transfert d'unités | « Transfert d'unités » + quantité + sens | Caisse |
+| Entrée de caisse | « Entrée de caisse » + motif | Caisse |
+| Sortie de caisse | « Sortie de caisse » + bénéficiaire | Caisse |
+| Manquant déclaré | « Manquant déclaré » + motif | Manquants |
+| Compte créé / modifié | « Compte créé » + rôle + boutique | Comptes |
+
+Avant, les notifications étaient marquées « pour les administrateurs » : les
+travailleurs ne voyaient **rien**. Désormais elles sont adressées à tous.
+
+### Appuyer sur une notification vous emmène au bon endroit
+
+Le clic menait nulle part : il ne faisait que marquer comme lu. Maintenant :
+
+- une notification de rapport porte la **référence stable** du rapport
+  (`reports:<uid>`) et le clic **ouvre directement sa fiche**, avec le détail,
+  la photo et le bouton PDF — sur n'importe quel appareil ;
+- les autres notifications ouvrent leur page (Caisse, Manquants, Comptes) ;
+- si le rapport n'est pas encore arrivé sur cet appareil, un message clair
+  le dit au lieu de rester silencieux.
+
+### Notifications système (téléphone)
+
+L'application demande maintenant l'autorisation d'afficher des notifications,
+une seule fois, sans forcer. Passées par le service worker, elles préviennent
+**même application fermée** : « tel a fait un rapport ». Un clic sur cette
+notification ouvre l'application sur la bonne fiche.
+
+### Libellés
+
+- Le tableau de bord dit « **Rapports Airtel Money** » (et non « Airtel »).
+- Les noms courts des types de rapport sont ajoutés.
+
+### Logique des boutiques
+
+Trois défauts corrigés :
+
+1. **La caisse et les manquants d'un travailleur de Mutwanga partaient sur
+   Bulongo** si le formulaire n'était pas touché. Désormais, un travailleur
+   est **verrouillé sur sa boutique** ; seuls les administrateurs choisissent.
+2. **La liste des transferts ne contenait qu'une seule boutique** de chaque
+   côté : impossible d'inverser le sens. Corrigé, les deux listes contiennent
+   les deux boutiques.
+3. **Un transfert part toujours de la boutique où l'on se trouve** : un
+   responsable de Mutwanga ne peut plus envoyer « depuis Bulongo » par
+   inadvertance.
+
+### Tests — 362/362
+
+| Suite | Résultat |
+|---|---|
+| **Synchronisation exhaustive** : tout modifier sur A, tout vérifier sur B (comptes, noms, photos, boutiques, rapports, transferts, caisse avec bénéficiaires, manquants justifiés, notifications), solde de caisse identique, aucun doublon après 3 synchros | **21/21** |
+| **Notifications** : visibles par tous, chaque action notifie, liens corrects, lecture individuelle | **12/12** |
+| **Parcours complet** (jsdom, app réelle) : le travailleur publie → l'admin reçoit → il clique → **la fiche du bon rapport s'ouvre** | **8/8** |
+| **Visibilité et boutiques** : un travailleur voit le rapport de l'admin, libellés Airtel Money, boutique verrouillée, sens des transferts | **15/15** |
+| Rapports anciens | **10/10** |
+| Écran des rapports | **9/9** |
+| Reproduction exacte du téléphone | **13/13** |
+| Application réelle ouverte | **15/15** |
+| Audit complet | **116 vérifications** |
+| 13 autres suites | **145/145** |
+
+---
+
 ## Version 20 — décembre 2026
 
 ### « Mes anciens rapports n'apparaissent pas »
