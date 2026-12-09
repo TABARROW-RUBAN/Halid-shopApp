@@ -1,5 +1,113 @@
 # Journal des modifications
 
+## Version 23 — décembre 2026
+
+### SYNCHRONISATION : le « nouvel appareil à 0 donnée » est corrigé
+
+**La cause réelle.** L'application décidait qu'un appareil était « neuf » en
+comptant les **comptes** (`users <= 1`). Or un appareil qui avait créé deux
+comptes avant de se connecter n'était plus considéré comme neuf : il refusait
+de récupérer la base en ligne et affichait **0 partout**. C'était exactement
+le défaut signalé.
+
+Corrigé sur trois plans :
+
+1. **« Vide » ne compte plus que les données de gestion** (rapports, caisses,
+   transferts, manquants). Les comptes n'en sont pas : celui qui n'a rien
+   saisi doit toujours pouvoir récupérer le travail des autres.
+2. **Deux traitements distincts** :
+   - appareil **sans saisie** → il reçoit une copie exacte de la base en ligne ;
+   - appareil qui a **déjà des saisies** → il **fusionne** (rien n'est perdu
+     ni d'un côté ni de l'autre).
+3. **Garantie avant connexion** : la base en ligne est récupérée *avant* de
+   vérifier l'identifiant, donc plus jamais « identifiant introuvable » alors
+   que le compte existe. Et au retour du réseau, un appareil ouvert hors ligne
+   se remplit tout seul.
+
+De plus, l'application **synchronise et redessine les écrans dès l'ouverture**,
+avant d'afficher des chiffres : un appareil ne montre plus 0 puis les bonnes
+valeurs.
+
+### Les écrans de l'administrateur voient les DEUX boutiques
+
+Un manquant déclaré à Mutwanga restait **invisible** pour l'admin suprême de
+Bulongo, alors qu'il venait d'arriver par la synchronisation. Rien ne
+manquait dans les données : c'est **l'affichage** qui filtrait.
+
+- Manquants et Caisse : nouvel option « **Toutes les boutiques** » pour les
+  administrateurs ;
+- les totaux additionnent les deux boutiques.
+
+### Notifications : suppression pour soi, sélection, et clic qui fonctionne
+
+- **Appui simple** → ouvre ce que la notification concerne (la fiche du
+  rapport, la Caisse, les Manquants, les Comptes).
+- **Appui long** (ou **clic droit** sur ordinateur) → entre en sélection, une
+  ou plusieurs notifications, puis **Supprimer**.
+- **« Tout sélectionner »** et **« Tout supprimer »**.
+- La suppression est **locale** : elle disparaît chez vous, **elle reste chez
+  les autres**. Vérifié par les tests.
+
+**Un vrai bug corrigé ici** : la fonction qui ouvre la fiche
+(`ouvrirCibleNotification`) avait disparu lors d'une refonte. Appuyer sur une
+notification levait une erreur silencieuse — **rien ne s'ouvrait**. C'était
+exactement le « ça ne ramène toujours pas au bon endroit ».
+
+### Formulaire de compte : plus rien de grisé
+
+Pour un administrateur, les permissions étaient rendues **grises** sans
+explication : l'écran paraissait cassé. Désormais :
+
+- **travailleur** → boutique + permissions visibles, avec une phrase qui
+  explique son rôle ;
+- **administrateur** → boutique et permissions **masquées**, remplacées par
+  « Un administrateur a **toutes les permissions** : rien à cocher ».
+
+### Tailles de police uniformes dans l'assistant de rapport
+
+L'assistant utilisait une **police différente** de l'application et des
+tailles incohérentes (0,68 / 0,7 / 0,72 / 1,15 / 1,35 rem). Corrigé :
+même police que le reste de l'application, base 16 px, et une échelle
+cohérente. Les champs héritent de la police.
+
+### Robustesse : plus de plantage au démarrage sans réseau
+
+Une coupure réseau faisait remonter une exception au milieu du démarrage et
+laissait l'appareil à moitié initialisé. La récupération en ligne renvoie
+maintenant un résultat propre : l'application continue avec ce qu'elle a.
+
+### Contrôle fichier par fichier
+
+Analyse syntaxique réelle (pas une recherche de texte) de `db.js`, `cloud.js`,
+`app.js`, `report-wizard.js`, `splash.js`, `pdf.js` :
+
+- **fonctions appelées mais jamais définies** : 0 (c'est ainsi que le bug du
+  clic a été trouvé) ;
+- **identifiants lus mais jamais déclarés** : 0 ;
+- **éléments du DOM manipulés mais absents** : 0 ;
+- **pièges de compatibilité mobile** (lookbehind, `.at()`, `.flat()`,
+  `replaceAll`) : **aucun** ;
+- écritures en base non attendues : **aucune**.
+
+### Tests — 450/450
+
+| Suite | Résultat |
+|---|---|
+| **Endurance** : 40 cycles de synchronisation alternés, rien perdu ni doublé | **5/5** |
+| **Tous les écrans** : un téléphone neuf qui ouvre l'app reçoit tout et chaque écran l'affiche (accueil, rapports, caisse, manquants, comptes, notifications) | **13/13** |
+| **Appareil neuf** : page de connexion, démarrage, fusion sans perte | **16/16** |
+| **Notifications (interface)** : clic qui ouvre le rapport, suppression locale, sélection multiple | **18/18** |
+| **Formulaire et polices** | **17/17** |
+| Synchronisation exhaustive | **21/21** |
+| Suppression de compte (données + interface) | **34/34** |
+| Notifications (données) | **12/12** |
+| Parcours complet | **8/8** |
+| Visibilité et boutiques | **15/15** |
+| Audit complet | **116 vérifications** |
+| 17 autres suites | **184/184** |
+
+---
+
 ## Version 22 — décembre 2026
 
 ### Supprimer définitivement un compte (super admin)

@@ -237,6 +237,27 @@
   <div class="sec-h"><span>Boîte de notifications</span>
     <button class="btn-ghost" id="btnMarkAllRead"><i class="fas fa-check-double me-1"></i>Tout lire</button>
   </div>
+  <div class="alert alert-light border py-2 px-3 small mb-2">
+    <i class="fas fa-hand-pointer me-1"></i>
+    Appuyez sur une notification pour ouvrir ce qu'elle concerne.
+    <b>Appui long</b> (ou clic droit sur ordinateur) pour la sélectionner.
+  </div>
+  <!-- Barre d'actions : n'apparaît qu'en mode sélection -->
+  <div class="card-w mb-2" id="notifSelectBar" style="display:none">
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+      <b class="me-auto" id="notifSelCount">0 sélectionnée</b>
+      <button class="btn-ghost" id="btnSelAll" style="width:auto;padding:4px 10px">Tout sélectionner</button>
+      <button class="btn-red" id="btnSelDelete" style="width:auto;padding:4px 10px">
+        <i class="fas fa-trash-can me-1"></i>Supprimer
+      </button>
+      <button class="btn-ghost" id="btnSelCancel" style="width:auto;padding:4px 10px">Annuler</button>
+    </div>
+  </div>
+  <div class="d-flex justify-content-end mb-2">
+    <button class="btn-ghost" id="btnDeleteAllNotifs" style="width:auto;padding:4px 10px">
+      <i class="fas fa-trash-can me-1"></i>Tout supprimer
+    </button>
+  </div>
   <div class="card-w" id="notifList"></div>
 </section>
 
@@ -366,10 +387,11 @@
     <!-- Rôle : un administrateur gère les DEUX boutiques ; un travailleur
          est rattaché à une seule boutique. -->
     <label class="form-label small fw-bold">Rôle</label>
-    <select class="form-select mb-2" id="newRole">
+    <select class="form-select mb-1" id="newRole">
       <option value="worker">Travailleur</option>
       <option value="admin">Administrateur</option>
     </select>
+    <small class="text-muted d-block mb-2" id="roleHelp"></small>
 
     <div id="shopField">
       <label class="form-label small fw-bold">Boutique <span class="text-danger">*</span></label>
@@ -388,8 +410,14 @@
     <label class="form-label small fw-bold" id="pwLabel">Mot de passe temporaire</label>
     <div class="input-group mb-2"><input class="form-control" id="newPassword" placeholder="Min. 6 caractères" autocomplete="off"><button class="btn btn-outline-secondary" type="button" id="genPwd" title="Générer"><i class="fas fa-wand-magic-sparkles"></i></button></div>
     <small class="text-muted d-block mb-2" id="pwHint">L'utilisateur devra le changer à sa première connexion.</small>
-    <label class="form-label small fw-bold text-muted text-uppercase">Permissions</label>
-    <div id="permList"></div>
+    <div id="permBox">
+      <label class="form-label small fw-bold text-muted text-uppercase" id="permLabel">Permissions</label>
+      <div class="alert alert-light border py-2 px-3 small mb-2" id="permAdminInfo" style="display:none">
+        <i class="fas fa-shield-halved me-1 text-danger"></i>
+        Un administrateur a <b>toutes les permissions</b> : rien à cocher.
+      </div>
+      <div id="permList"></div>
+    </div>
     <button class="btn btn-sm btn-outline-danger w-100 mt-3" id="toggleBlock" style="display:none"></button>
     <button class="btn btn-sm btn-danger w-100 mt-2" id="deleteUser" style="display:none">
       <i class="fas fa-trash-can me-1"></i>Supprimer définitivement ce compte

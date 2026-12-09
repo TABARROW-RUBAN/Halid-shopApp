@@ -465,14 +465,56 @@
    */
   async function bootstrapIfEmpty() {
     if (!isConfigured()) return { seeded: false, reason: 'non-configure' };
-    if (!HalidDB.isEmptyDatabase()) return { seeded: false, reason: 'base-locale-remplie' };
 
-    const snap = await fetchSnapshot();
-    if (!snap.ok) return { seeded: false, reason: 'base-en-ligne-vide' };
+    /* Une panne réseau ne doit JAMAIS faire planter le démarrage : on
+       renvoie un résultat propre, l'application continue avec ce qu'elle a.
+       (Avant, une coupure faisait remonter une exception au milieu du
+       démarrage, ce qui laissait l'appareil à moitié initialisé.) */
+    let snap;
+    try {
+      snap = await fetchSnapshot();
+    } catch (e) {
+      return { seeded: false, reason: 'reseau-indisponible', error: String(e && e.message || e) };
+    }
+    if (!snap || !snap.ok) return { seeded: false, reason: 'base-en-ligne-vide' };
 
-    const users = (snap.pack.counts && snap.pack.counts.users) || 0;
+    const counts = snap.pack.counts || {};
+    const users = counts.users || 0;
     if (users === 0) return { seeded: false, reason: 'aucun-compte-en-ligne' };
 
+    /* DEUX SITUATIONS, DEUX TRAITEMENTS. Les confondre était la cause du
+       « nouvel appareil qui affiche 0 donnée ».
+
+       1. Appareil SANS aucune saisie (même s'il a déjà des comptes, y
+          compris ceux créés à la main) : on lui donne la base en ligne.
+          Rien ne peut être perdu, il n'a rien produit.
+
+       2. Appareil qui a DÉJÀ des saisies : on ne remplace jamais sa base
+          (on effacerait son travail). On lui transmet seulement ce qui lui
+          manque. C'est une fusion, sans perte d'un côté ni de l'autre. */
+    if (!HalidDB.isEmptyDatabase()) {
+      /* Cas 2 : fusion ciblée. */
+      try {
+        const r = await HalidDB.mergeSyncPack(snap.pack, { silent: true });
+        try {
+          lastFingerprint = HALID_FINGERPRINT(HalidDB.buildFullPack());
+          lastPublish = Date.now();
+        } catch (e) { /* sans conséquence */ }
+        return {
+          seeded: false,
+          merged: true,
+          added: r.totalAdded || 0,
+          users,
+          counts,
+          from: snap.device,
+          updatedAt: snap.updated_at
+        };
+      } catch (e) {
+        return { seeded: false, reason: 'fusion-impossible', error: String(e && e.message || e) };
+      }
+    }
+
+    /* Cas 1 : appareil sans saisie -> copie exacte de la base en ligne. */
     await HalidDB.replaceWithPack(snap.pack);
 
     /* L'appareil devient une copie exacte du serveur : on aligne l'empreinte
