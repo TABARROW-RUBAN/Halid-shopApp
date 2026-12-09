@@ -1086,6 +1086,49 @@
   };
 
 
+  /* Diagnostic lisible : montre l'adresse utilisée, la réponse du serveur
+     et l'erreur exacte. Indispensable quand la synchronisation échoue
+     silencieusement. */
+  $('scDiagnose').onclick = async () => {
+    if (!window.HalidCloud || !HalidCloud.diagnose) return;
+    const btn = $('scDiagnose');
+    btn.disabled = true;
+    try {
+      const d = await HalidCloud.diagnose();
+      let txt = 'ÉTAT DE LA SYNCHRONISATION\n\n';
+      txt += 'Serveur : ' + (d.url || '(aucun)') + '\n';
+      txt += 'Internet : ' + (d.online ? 'oui' : 'NON') + '\n\n';
+
+      (d.etapes || []).forEach(e => {
+        txt += '• ' + e.etape + ' → ' + e.statut +
+          (e.ms !== undefined ? ' (' + e.ms + ' ms)' : '') +
+          (e.erreur ? ' — ' + e.erreur : '') + '\n';
+      });
+
+      if (d.snapshot && typeof d.snapshot === 'object') {
+        txt += '\nSur le serveur : ' + d.snapshot.comptes + ' compte(s), ' +
+          d.snapshot.rapports + ' rapport(s), ' + d.snapshot.caisse + ' opération(s)\n';
+        txt += 'Dernière publication : ' + (d.snapshot.misAJour || '?') + '\n';
+      } else if (d.snapshot) {
+        txt += '\nSur le serveur : ' + d.snapshot + '\n';
+      }
+
+      const loc = d.appareilLocal && d.appareilLocal.comptes;
+      if (loc) {
+        txt += '\nSur cet appareil : ' + loc.users + ' compte(s), ' +
+          loc.reports + ' rapport(s), ' + loc.movements + ' opération(s)\n';
+      }
+
+      txt += '\nRÉSULTAT : ' + (d.ok ? 'la connexion fonctionne' : 'PROBLÈME — ' + d.erreur);
+      alert(txt);
+      console.log('Diagnostic Halid Shop :', d);
+    } catch (e) {
+      alert('Diagnostic impossible : ' + (e.message || e));
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
   $('scSyncNow').onclick = async () => {
     const btn = $('scSyncNow');
     btn.disabled = true;
@@ -1306,7 +1349,11 @@
     $('saveNameBtn').onclick = async () => {
       const n = $('editFullName').value.trim();
       if (!n) return toast('Le nom est requis.', 'error');
-      await HalidDB.runAndSave('UPDATE users SET full_name = ? WHERE id = ?', [n, me.id]);
+      /* L'horodatage est indispensable : sans lui, la synchronisation ne
+         peut pas savoir que ce changement est le plus récent. */
+      await HalidDB.runAndSave(
+        'UPDATE users SET full_name = ?, updated_at = ? WHERE id = ?',
+        [n, new Date().toISOString(), me.id]);
       me.full_name = n;
       const s = JSON.parse(localStorage.getItem('halidShopCurrentUser'));
       s.full_name = n;

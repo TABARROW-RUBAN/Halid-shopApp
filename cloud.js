@@ -151,7 +151,11 @@
       throw new Error('REFUSE');
     }
     if (res.status === 404) {
-      return null;                       // case encore vide : normal
+      /* Sur une LECTURE, 404 signifie « rien encore écrit » : normal.
+         Sur une ÉCRITURE, 404 signifie que la base n'existe pas à cette
+         adresse — il faut le dire au lieu de faire croire au succès. */
+      if (method !== 'GET') throw new Error('BASE_INTROUVABLE');
+      return null;
     }
     if (!res.ok) {
       throw new Error('ERREUR_' + res.status);
@@ -166,7 +170,8 @@
   function explain(err) {
     const m = String((err && err.message) || err);
     if (m === 'NETWORK') return 'Pas de connexion internet, ou adresse incorrecte.';
-    if (m === 'REFUSE') return 'Le serveur refuse l\'accès. Vérifiez les règles de la base (accès autorisé en lecture et écriture).';
+    if (m === 'REFUSE') return 'Le serveur refuse l\'accès. Vérifiez les règles de la base (accès autorisé en lecture et en écriture).';
+    if (m === 'BASE_INTROUVABLE') return 'La base de données n\'existe pas à cette adresse. Le nom de la base est incorrect.';
     if (m === 'REPONSE_ILLISIBLE') return 'Le serveur a répondu quelque chose d\'inattendu. Vérifiez l\'adresse.';
     if (/^ERREUR_5/.test(m)) return 'Le serveur a un problème temporaire. Réessayez dans un instant.';
     if (/^ERREUR_/.test(m)) return 'Le serveur a répondu une erreur ' + m.replace('ERREUR_', '') + '.';
@@ -329,6 +334,93 @@
       from: snap.device,
       updatedAt: snap.updated_at
     };
+  }
+
+  /* ---------------- DIAGNOSTIC ----------------
+     Affiche noir sur blanc ce qui se passe réellement : adresse utilisée,
+     réponse du serveur, erreur exacte. Sans cela, un échec silencieux est
+     indiscernable d'un succès. */
+
+  async function diagnose() {
+    const url = getUrl();
+    const out = {
+      url: url,
+      adresse: url ? 'intégrée' : 'absente',
+      online: !!navigator.onLine,
+      etapes: []
+    };
+
+    if (!url) {
+      out.erreur = 'Aucune adresse de serveur.';
+      return out;
+    }
+
+    // Étape 1 : la base répond-elle en lecture ?
+    try {
+      const t0 = Date.now();
+      const res = await fetch(url + '/.json', { method: 'GET', cache: 'no-store' });
+      const texte = await res.text();
+      out.etapes.push({
+        etape: 'lecture de la base',
+        statut: res.status,
+        ms: Date.now() - t0,
+        reponse: texte.slice(0, 120)
+      });
+      if (res.status === 401 || res.status === 403) {
+        out.erreur = 'RÈGLES : la base refuse la lecture. Passez les règles en .read: true / .write: true.';
+      } else if (!res.ok) {
+        out.erreur = 'La base ne répond pas correctement (statut ' + res.status + ').';
+      }
+    } catch (e) {
+      out.etapes.push({ etape: 'lecture de la base', statut: 'ECHEC', erreur: String(e && e.message || e) });
+      out.erreur = 'Adresse injoignable. Base inexistante, ou nom de base incorrect.';
+      return out;
+    }
+
+    // Étape 2 : peut-on y écrire ?
+    try {
+      const t0 = Date.now();
+      const res = await fetch(url + '/halid/diagnostic.json', {
+        method: 'PUT',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ appareil: deviceId(), at: new Date().toISOString() })
+      });
+      out.etapes.push({ etape: 'écriture', statut: res.status, ms: Date.now() - t0 });
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          out.erreur = 'RÈGLES : la base refuse l\'écriture.';
+        } else if (res.status === 404) {
+          out.erreur = 'Base introuvable à cette adresse : le nom de la base est incorrect.';
+        } else {
+          out.erreur = 'Écriture impossible (statut ' + res.status + ').';
+        }
+      }
+    } catch (e) {
+      out.etapes.push({ etape: 'écriture', statut: 'ECHEC', erreur: String(e && e.message || e) });
+      out.erreur = out.erreur || 'Écriture impossible.';
+    }
+
+    // Étape 3 : la base contient-elle quelque chose ?
+    try {
+      const snap = await fetchSnapshot();
+      out.snapshot = snap.ok
+        ? { comptes: (snap.counts && snap.counts.users) || 0,
+            rapports: (snap.counts && snap.counts.reports) || 0,
+            caisse: (snap.counts && snap.counts.cash_movements) || 0,
+            misAJour: snap.updated_at,
+            par: snap.device }
+        : 'aucune donnée publiée';
+    } catch (e) {
+      out.snapshot = 'illisible : ' + (e.message || e);
+    }
+
+    out.appareilLocal = {
+      id: deviceId(),
+      comptes: (typeof HalidDB !== 'undefined' && HalidDB.countStats) ? HalidDB.countStats() : {}
+    };
+    out.ok = !out.erreur;
+    return out;
   }
 
   /* ---------------- Synchronisation ---------------- */
@@ -591,7 +683,7 @@
     status, lastSyncAt,
     /* actions */
     syncNow, pullMerge, pushMine, startAuto, scheduleSync,
-    publishSnapshot, fetchSnapshot, bootstrapIfEmpty,
+    publishSnapshot, fetchSnapshot, bootstrapIfEmpty, diagnose,
     deviceId, explain, normalizePack, packFromNode, rowsFrom
   };
 })();
