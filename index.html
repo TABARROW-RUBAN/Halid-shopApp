@@ -366,10 +366,9 @@
 
         <div class="sync-body" id="syncBody">
           <p class="sync-help" id="syncHelp">
-            Sur un <b>nouvel appareil</b>, collez ici l'adresse de votre base
-            en ligne (la même que sur l'autre appareil). Les comptes et les
-            données seront récupérés automatiquement — vous pourrez ensuite
-            vous connecter normalement.
+            Choisissez un <b>nom d'équipe</b> — un simple mot que vous
+            retiendrez. Entrez <b>le même nom sur chaque appareil</b> : ils
+            partageront alors les mêmes données, automatiquement.
           </p>
 
           <div class="sync-state" id="syncState" style="display:none">
@@ -377,15 +376,12 @@
             <span id="syncStateText">—</span>
           </div>
 
-          <input type="url" class="form-control mb-2" id="syncUrl"
-                 placeholder="https://votre-base.firebasedatabase.app"
-                 autocomplete="off" spellcheck="false">
+          <input type="text" class="form-control mb-2" id="syncCode"
+                 placeholder="Ex : halid-shop" autocomplete="off"
+                 autocapitalize="none" spellcheck="false">
           <button type="button" class="btn-sync" id="syncConnect">
-            <i class="fas fa-download"></i>
-            <span id="syncConnectText">Récupérer mes données</span>
-          </button>
-          <button type="button" class="sync-link" id="syncGuide">
-            <i class="fas fa-circle-question"></i> Comment obtenir cette adresse ?
+            <i class="fas fa-people-group"></i>
+            <span id="syncConnectText">Rejoindre mon équipe</span>
           </button>
         </div>
       </div>
@@ -563,16 +559,17 @@
       const configured = HalidCloud.isConfigured();
       const url = HalidCloud.getUrl();
 
-      $('syncUrl').value = configured ? url : '';
+      const code = HalidCloud.getCode();
+      $('syncCode').value = code || '';
       $('syncConnectText').textContent = configured
-        ? 'Récupérer / mettre à jour mes données'
-        : 'Récupérer mes données';
+        ? 'Mettre à jour mes données'
+        : 'Rejoindre mon équipe';
       $('syncToggleText').textContent = configured
-        ? 'Synchronisation configurée'
-        : 'Synchroniser cet appareil';
+        ? 'Équipe : ' + (code || 'connectée')
+        : 'Rejoindre mon équipe';
 
       if (configured) {
-        syncSetState('on', 'Cet appareil est relié à la base en ligne.');
+        syncSetState('on', 'Cet appareil partage les données de l’équipe « ' + (code || '?') + ' ».');
       } else {
         $('syncState').style.display = 'none';
       }
@@ -599,24 +596,32 @@
       });
 
       $('syncConnect').addEventListener('click', async () => {
-        const raw = $('syncUrl').value.trim();
-        if (!raw) {
-          syncSetState('err', 'Collez d’abord l’adresse de votre base en ligne.');
+        const code = $('syncCode').value.trim();
+        if (!code) {
+          syncSetState('err', 'Choisissez d’abord un nom d’équipe.');
+          return;
+        }
+        if (HalidCloud.slugify(code).length < 3) {
+          syncSetState('err', 'Le nom d’équipe doit contenir au moins 3 lettres.');
           return;
         }
 
         const btn = $('syncConnect');
         btn.disabled = true;
-        $('syncConnectText').textContent = 'Récupération en cours…';
-        syncSetState('', 'Connexion à la base en ligne…');
+        $('syncConnectText').textContent = 'Connexion en cours…';
+        syncSetState('', 'Recherche de votre équipe…');
 
         try {
-          const res = await HalidCloud.connect(raw);
+          HalidCloud.setCode(code);
+          const url = HalidCloud.urlFromCode(code);
+          const res = await HalidCloud.connect(url);
 
           if (!res.ok) {
-            syncSetState('err', res.error || 'Connexion impossible.');
+            HalidCloud.setCode('');
+            const msg = 'Équipe introuvable ou inaccessible.';
+            syncSetState('err', msg);
             hideError('loginError');
-            showError('loginError', 'loginErrorText', res.error || 'Connexion impossible.');
+            showError('loginError', 'loginErrorText', msg);
             return;
           }
 
@@ -638,26 +643,11 @@
           syncSetState('err', msg);
         } finally {
           btn.disabled = false;
-          $('syncConnectText').textContent = 'Récupérer / mettre à jour mes données';
+          $('syncConnectText').textContent = 'Mettre à jour mes données';
         }
       });
 
-      $('syncGuide').addEventListener('click', () => {
-        alert(
-          'OBTENIR VOTRE BASE EN LIGNE GRATUITE\n\n' +
-          '1. Allez sur console.firebase.google.com (compte Google gratuit).\n\n' +
-          '2. « Créer un projet », donnez-lui un nom, continuez.\n\n' +
-          '3. Menu de gauche : « Realtime Database » → « Créer une base de données » → mode « Test ».\n\n' +
-          '4. Onglet « Règles » : collez exactement\n' +
-          '{ "rules": { ".read": true, ".write": true } }\n' +
-          'puis « Publier ».\n\n' +
-          '5. En haut de la base, copiez l’adresse qui commence par https:// ' +
-          'et finit par .firebasedatabase.app\n\n' +
-          '6. Collez-la ci-dessous et appuyez sur le bouton. Faites la même chose ' +
-          'sur chaque appareil, avec la MÊME adresse.\n\n' +
-          'Gratuit, sans carte bancaire. Guide détaillé : docs/GUIDE-SYNCHRONISATION.md'
-        );
-      });
+
     }
 
     async function boot() {

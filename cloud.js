@@ -65,6 +65,31 @@
 
   function isConfigured() { return !!getUrl(); }
 
+  /* ------------------------------------------------------------------
+     CODE D'ATELIER : un simple mot à retenir, au lieu d'un lien technique.
+     Le propriétaire choisit un nom court (« halid », « bulongo-mutwanga »…)
+     et l'application construit elle-même l'adresse de l'espace commun.
+     Il n'y a donc AUCUN lien à copier.
+     ------------------------------------------------------------------ */
+
+  /** Transforme un code lisible en identifiant sûr. */
+  function slugify(code) {
+    const s = String(code || '')
+      .toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')   // enlève les accents
+      .replace(/[^a-z0-9-]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '');
+    return s;
+  }
+
+  /** L'adresse de la base est déduite du code : plus rien à coller. */
+  function urlFromCode(code) {
+    const slug = slugify(code);
+    if (!slug) return '';
+    return 'https://halid-shop-' + slug + '.firebaseio.com';
+  }
+
   function deviceId() {
     try { return HalidDB.syncDeviceId(); }
     catch (e) { return 'APP-INCONNU'; }
@@ -413,6 +438,20 @@
     }
   }
 
+  /** Code d'atelier choisi par le propriétaire (mémorisé sur l'appareil). */
+  function getCode() {
+    try { return localStorage.getItem('halid_cloud_code') || ''; }
+    catch (e) { return ''; }
+  }
+
+  function setCode(code) {
+    try {
+      if (code) localStorage.setItem('halid_cloud_code', slugify(code));
+      else localStorage.removeItem('halid_cloud_code');
+    } catch (e) { /* stockage indisponible : sans conséquence */ }
+    return slugify(code);
+  }
+
   /** Enregistre l'adresse et fait une première synchronisation. */
   async function connect(rawUrl) {
     const url = setUrl(rawUrl);
@@ -502,6 +541,7 @@
   window.HalidCloud = {
     /* configuration */
     getUrl, setUrl, normalizeUrl, isConfigured, connect, disconnect, testConnection,
+    slugify, urlFromCode, setCode, getCode,
     status, lastSyncAt,
     /* actions */
     syncNow, pullMerge, pushMine, startAuto,
