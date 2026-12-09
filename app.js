@@ -1089,6 +1089,87 @@
   /* Diagnostic lisible : montre l'adresse utilisée, la réponse du serveur
      et l'erreur exacte. Indispensable quand la synchronisation échoue
      silencieusement. */
+  /* ---------- RÉPARATION DE LA CONNEXION ----------
+     Le nom de la base Firebase est inconnu du code. On le demande UNE fois,
+     sous sa forme la plus simple (nom du projet), puis l'application teste
+     toutes les adresses possibles et retient celle qui répond. */
+
+  const repairModalEl = () => document.getElementById('repairModal');
+
+  $('scRepair').onclick = () => {
+    if ($('repairName') && !$('repairName').value) {
+      const actuel = HalidCloud.getUrl() || '';
+      const p = HalidCloud.parseFirebaseUrl(actuel);
+      if (p) $('repairName').value = p.project;
+    }
+    if ($('repairStatus')) $('repairStatus').textContent = '';
+    const m = repairModalEl();
+    if (m && window.bootstrap) bootstrap.Modal.getOrCreateInstance(m).show();
+  };
+
+  $('repairGo').onclick = async () => {
+    const nom = ($('repairName').value || '').trim();
+    const st = $('repairStatus');
+    if (!nom) { st.textContent = 'Entrez le nom du projet.'; return; }
+
+    /* Si l'utilisateur colle une adresse complète, on la teste telle quelle. */
+    const direct = /^https?:\/\//i.test(nom);
+    const btn = $('repairGo');
+    btn.disabled = true;
+
+    try {
+      if (direct) {
+        st.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Test de l\'adresse…';
+        const r = await HalidCloud.probeUrl(nom);
+        if (r.ok) {
+          HalidCloud.setUrl(r.url);
+          st.innerHTML = '<span class="text-success">Adresse valide ✔</span>';
+          return await finishRepair();
+        }
+        st.innerHTML = '<span class="text-danger">Cette adresse ne répond pas (' + r.statut + ').</span>';
+        return;
+      }
+
+      st.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Recherche de votre base…';
+      const res = await HalidCloud.findBase(nom);
+
+      if (res.trouvee) {
+        HalidCloud.setUrl(res.url);
+        st.innerHTML = '<span class="text-success">Base trouvée : ' + res.url + '</span>';
+        return await finishRepair();
+      }
+
+      const vus = res.resultats.map(r => r.statut).filter((v, i, a) => a.indexOf(v) === i);
+      const regles = res.resultats.some(r => r.motif === 'REGLES');
+      st.innerHTML = regles
+        ? '<span class="text-danger">La base existe mais refuse l\'accès.<br>' +
+          'Dans la console Firebase : Realtime Database → Règles → ' +
+          '<code>{ "rules": { ".read": true, ".write": true } }</code> → Publier.</span>'
+        : '<span class="text-danger">Aucune base trouvée pour « ' + nom + ' ».<br>' +
+          'Vérifiez le nom dans la console Firebase (il ressemble à ' +
+          '<code>halid-shop-xxxxx</code>).</span>';
+    } catch (e) {
+      st.innerHTML = '<span class="text-danger">' + (e.message || e) + '</span>';
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  async function finishRepair() {
+    const st = $('repairStatus');
+    st.innerHTML += '<br><i class="fas fa-circle-notch fa-spin"></i> Récupération des données…';
+    const res = await HalidCloud.syncNow({ force: true, silent: true });
+    if (res.ok) {
+      st.innerHTML = '<span class="text-success">Connexion rétablie ✔ ' +
+        (res.received > 0 ? res.received + ' donnée(s) récupérée(s).' : '') + '</span>';
+      refreshSyncCard();
+      setTimeout(() => location.reload(), 1500);
+    } else {
+      st.innerHTML = '<span class="text-danger">Adresse correcte, mais : ' +
+        (res.error || 'échec') + '</span>';
+    }
+  }
+
   $('scDiagnose').onclick = async () => {
     if (!window.HalidCloud || !HalidCloud.diagnose) return;
     const btn = $('scDiagnose');

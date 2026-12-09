@@ -1,5 +1,44 @@
 # Journal des modifications
 
+## Version 16 — décembre 2026
+
+### Réparation automatique de la connexion
+
+Le diagnostic a révélé la cause exacte : **`https://halid-shop-halid-shop.firebaseio.com` renvoie 404**. Cette base n'existe pas — le nom du projet Firebase du propriétaire est différent de celui inscrit dans le code.
+
+Jusqu'ici, une seule ligne du code était à changer, mais le propriétaire ne pouvait pas le faire lui-même. L'application s'en charge maintenant.
+
+**Nouveau bouton : *Mon profil → « Réparer la connexion »*.**
+
+Le propriétaire entre **une seule information** : le nom du projet Firebase (celui affiché dans la console, par exemple `halid-shop-abc12`). L'application :
+
+1. construit toutes les adresses plausibles (`candidatesFor`) — avec ou sans préfixe `halid-shop-`, sur `firebaseio.com`, `firebasedatabase.app` et les régions courantes ;
+2. les teste réellement en **lecture et en écriture** (`probeUrl`), car une base en lecture seule ne sert à rien ;
+3. retient la première qui répond (`findBase`) ;
+4. l'enregistre **sur l'appareil**, où elle devient prioritaire sur celle du code ;
+5. relance immédiatement la synchronisation et recharge l'application.
+
+Une adresse complète peut aussi être collée : elle est testée telle quelle.
+
+### Messages d'erreur utiles
+
+- Base inexistante → « Aucune base trouvée pour « nom » ».
+- Base qui refuse → la marche à suivre exacte pour les règles Firebase.
+- Base valide mais synchronisation en échec → l'erreur exacte.
+
+### Tests
+
+| Suite | Résultat |
+|---|---|
+| Recherche automatique (nom différent, survit au rechargement) | **9/9** |
+| Diagnostic (base absente / refus / OK) | **7/7** |
+| Scénario réel (nom modifié, compte créé, caisse) | **9/9** |
+| Synchronisation complète | **29/29** |
+| Nom d'équipe | **5/5** |
+| Non-régression métier | **8/8** |
+
+---
+
 ## Version 15 — décembre 2026
 
 ### La synchronisation échouait en SILENCE : c'est corrigé
