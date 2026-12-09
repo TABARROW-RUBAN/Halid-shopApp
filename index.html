@@ -356,6 +356,40 @@
         </button>
       </form>
 
+      <!-- ===== SYNCHRONISATION (premier réglage / nouvel appareil) ===== -->
+      <div class="sync-login" id="syncLogin">
+        <button type="button" class="sync-toggle" id="syncToggle">
+          <i class="fas fa-cloud"></i>
+          <span id="syncToggleText">Synchroniser cet appareil</span>
+          <i class="fas fa-chevron-down chev" id="syncChev"></i>
+        </button>
+
+        <div class="sync-body" id="syncBody">
+          <p class="sync-help" id="syncHelp">
+            Sur un <b>nouvel appareil</b>, collez ici l'adresse de votre base
+            en ligne (la même que sur l'autre appareil). Les comptes et les
+            données seront récupérés automatiquement — vous pourrez ensuite
+            vous connecter normalement.
+          </p>
+
+          <div class="sync-state" id="syncState" style="display:none">
+            <span class="sync-dot" id="syncDot"></span>
+            <span id="syncStateText">—</span>
+          </div>
+
+          <input type="url" class="form-control mb-2" id="syncUrl"
+                 placeholder="https://votre-base.firebasedatabase.app"
+                 autocomplete="off" spellcheck="false">
+          <button type="button" class="btn-sync" id="syncConnect">
+            <i class="fas fa-download"></i>
+            <span id="syncConnectText">Récupérer mes données</span>
+          </button>
+          <button type="button" class="sync-link" id="syncGuide">
+            <i class="fas fa-circle-question"></i> Comment obtenir cette adresse ?
+          </button>
+        </div>
+      </div>
+
       <!-- Formulaire CHANGEMENT MOT DE PASSE (1ère connexion) -->
       <form id="changePwdForm" class="change-pwd-screen" novalidate>
         <div class="alert-error" id="changeError">
@@ -415,6 +449,7 @@
   <script src="splash.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
   <script src="db.js"></script>
+  <script src="cloud.js"></script>
   <script>
   /* =========================================================
      LOGIN PAGE — index.html
@@ -506,6 +541,125 @@
     /* ---------- BOOT ---------- */
     let pendingUser = null;
 
+    /* =========================================================
+       SYNCHRONISATION DEPUIS L'ÉCRAN DE CONNEXION
+       ---------------------------------------------------------
+       C'est ici que se règle le cas de l'appareil NEUF. Sans cela,
+       un téléphone ne pouvait jamais retrouver les comptes créés
+       sur un autre appareil : il n'y avait personne pour se
+       connecter, et la synchronisation ne démarrait jamais.
+       ========================================================= */
+
+    function syncSetState(kind, text) {
+      const box = $('syncState');
+      const dot = $('syncDot');
+      box.style.display = 'flex';
+      dot.className = 'sync-dot ' + (kind || '');
+      $('syncStateText').textContent = text;
+    }
+
+    function refreshSyncPanel() {
+      if (!window.HalidCloud) return;
+      const configured = HalidCloud.isConfigured();
+      const url = HalidCloud.getUrl();
+
+      $('syncUrl').value = configured ? url : '';
+      $('syncConnectText').textContent = configured
+        ? 'Récupérer / mettre à jour mes données'
+        : 'Récupérer mes données';
+      $('syncToggleText').textContent = configured
+        ? 'Synchronisation configurée'
+        : 'Synchroniser cet appareil';
+
+      if (configured) {
+        syncSetState('on', 'Cet appareil est relié à la base en ligne.');
+      } else {
+        $('syncState').style.display = 'none';
+      }
+    }
+
+    function openSyncPanel(force) {
+      const body = $('syncBody');
+      const isOpen = body.classList.contains('open');
+      if (force || !isOpen) {
+        body.classList.add('open');
+        $('syncChev').style.transform = 'rotate(180deg)';
+      }
+      refreshSyncPanel();
+    }
+
+    function bindSyncPanel() {
+      if (!window.HalidCloud) return;
+
+      $('syncToggle').addEventListener('click', () => {
+        const body = $('syncBody');
+        const open = body.classList.toggle('open');
+        $('syncChev').style.transform = open ? 'rotate(180deg)' : 'none';
+        refreshSyncPanel();
+      });
+
+      $('syncConnect').addEventListener('click', async () => {
+        const raw = $('syncUrl').value.trim();
+        if (!raw) {
+          syncSetState('err', 'Collez d’abord l’adresse de votre base en ligne.');
+          return;
+        }
+
+        const btn = $('syncConnect');
+        btn.disabled = true;
+        $('syncConnectText').textContent = 'Récupération en cours…';
+        syncSetState('', 'Connexion à la base en ligne…');
+
+        try {
+          const res = await HalidCloud.connect(raw);
+
+          if (!res.ok) {
+            syncSetState('err', res.error || 'Connexion impossible.');
+            hideError('loginError');
+            showError('loginError', 'loginErrorText', res.error || 'Connexion impossible.');
+            return;
+          }
+
+          const n = res.seeded ? res.seeded.users : (res.test.deviceCount ? -1 : 0);
+
+          if (res.seeded && res.seeded.users > 0) {
+            syncSetState('on', res.seeded.users + ' compte(s) récupéré(s). Reconnectez-vous.');
+            toast('Données récupérées : ' + res.seeded.users + ' compte(s). Vous pouvez maintenant vous connecter.');
+            // La page est rechargée pour repartir d'une base propre.
+            setTimeout(() => window.location.reload(), 1400);
+          } else {
+            syncSetState('on', 'Cet appareil est relié. Les données circuleront automatiquement.');
+            toast('Appareil relié à la base en ligne.');
+          }
+          refreshSyncPanel();
+        } catch (e) {
+          console.error(e);
+          const msg = (window.HalidCloud && HalidCloud.explain) ? HalidCloud.explain(e) : (e.message || String(e));
+          syncSetState('err', msg);
+        } finally {
+          btn.disabled = false;
+          $('syncConnectText').textContent = 'Récupérer / mettre à jour mes données';
+        }
+      });
+
+      $('syncGuide').addEventListener('click', () => {
+        alert(
+          'OBTENIR VOTRE BASE EN LIGNE GRATUITE\n\n' +
+          '1. Allez sur console.firebase.google.com (compte Google gratuit).\n\n' +
+          '2. « Créer un projet », donnez-lui un nom, continuez.\n\n' +
+          '3. Menu de gauche : « Realtime Database » → « Créer une base de données » → mode « Test ».\n\n' +
+          '4. Onglet « Règles » : collez exactement\n' +
+          '{ "rules": { ".read": true, ".write": true } }\n' +
+          'puis « Publier ».\n\n' +
+          '5. En haut de la base, copiez l’adresse qui commence par https:// ' +
+          'et finit par .firebasedatabase.app\n\n' +
+          '6. Collez-la ci-dessous et appuyez sur le bouton. Faites la même chose ' +
+          'sur chaque appareil, avec la MÊME adresse.\n\n' +
+          'Gratuit, sans carte bancaire. Guide détaillé : docs/GUIDE-SYNCHRONISATION.md'
+        );
+      });
+    }
+
     async function boot() {
       $('year').textContent = new Date().getFullYear();
 
@@ -522,6 +676,28 @@
         showError('loginError', 'loginErrorText', 'Impossible d\'initialiser la base de données. Vérifiez votre connexion internet pour le premier lancement.');
         if (window.HalidSplash) window.HalidSplash.ready();
         return;
+      }
+
+      bindSyncPanel();
+      refreshSyncPanel();
+
+      /* APPAREIL NEUF : si la base locale est vide et qu'une adresse de
+         synchronisation est déjà enregistrée, on récupère d'abord la base
+         en ligne. Sinon l'utilisateur se retrouverait devant un écran de
+         connexion sans aucun compte. */
+      if (window.HalidCloud && HalidCloud.isConfigured()) {
+        try {
+          const seeded = await HalidCloud.bootstrapIfEmpty();
+          if (seeded && seeded.seeded && seeded.users > 0) {
+            toast('Données récupérées depuis la base en ligne (' + seeded.users + ' compte(s)).');
+            refreshSyncPanel();
+          }
+        } catch (e) {
+          console.warn('Récupération au démarrage :', e);
+        }
+      } else if (window.HalidCloud) {
+        // Pas encore configuré : on ouvre le panneau pour guider l'utilisateur.
+        openSyncPanel(true);
       }
 
       const updateOnline = () => {

@@ -831,3 +831,85 @@ html.pwa-standalone body {
   border-radius: 10px; padding: 9px 12px; font-weight: 700; font-size: 0.8rem;
 }
 .btn-outline-red:active { background: #fdeced; }
+
+/* ============================================================
+   Écran de connexion : panneau de synchronisation
+   ============================================================ */
+.sync-login {
+  margin-top: 18px;
+  border-top: 1px dashed rgba(0, 0, 0, 0.12);
+  padding-top: 14px;
+}
+.sync-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  border: 0;
+  background: #f4f6fa;
+  border-radius: 11px;
+  padding: 11px 13px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #4a5364;
+}
+.sync-toggle i:first-child { color: var(--primary); }
+.sync-toggle .chev { margin-left: auto; transition: transform 0.22s; font-size: 0.7rem; color: #8b93a3; }
+
+.sync-body {
+  display: none;
+  padding: 12px 2px 0;
+  animation: syncIn 0.24s ease;
+}
+.sync-body.open { display: block; }
+@keyframes syncIn { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: none; } }
+
+.sync-help {
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: #5b6475;
+  margin-bottom: 10px;
+}
+.sync-help b { color: #1a1a1a; }
+
+.sync-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #5b6475;
+  background: #f7f8fb;
+  border-radius: 9px;
+  padding: 8px 11px;
+  margin-bottom: 10px;
+}
+.sync-dot {
+  width: 9px; height: 9px; border-radius: 50%;
+  background: #c3c9d4; flex-shrink: 0;
+}
+.sync-dot.on { background: #16a34a; box-shadow: 0 0 0 3px rgba(22,163,74,.16); }
+.sync-dot.err { background: #dc2626; box-shadow: 0 0 0 3px rgba(220,38,38,.16); }
+
+.btn-sync {
+  width: 100%;
+  border: 0;
+  border-radius: 11px;
+  background: var(--primary);
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.85rem;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.btn-sync:disabled { opacity: 0.65; }
+.sync-link {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  width: 100%; border: 0; background: none;
+  color: #6b7280; font-size: 0.73rem; font-weight: 600;
+  padding: 10px 0 2px;
+}
+.sync-link i { color: var(--primary); }

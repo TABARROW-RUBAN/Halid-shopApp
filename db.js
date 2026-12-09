@@ -342,7 +342,8 @@ function dbAll(sql, params = []) {
 
 /* ---------- Auth ---------- */
 async function authLogin(username, password) {
-  const user = dbGet("SELECT * FROM users WHERE username = ? COLLATE NOCASE", [username.trim()]);
+  const ident = (username || '').trim();
+  const user = dbGet("SELECT * FROM users WHERE username = ? COLLATE NOCASE", [ident]);
   if (!user) return { ok: false, error: 'Identifiant introuvable.' };
   if (user.status === 'blocked') return { ok: false, error: 'Compte bloqué.' };
   const check = await verifyPassword(password, user.password_hash);
@@ -353,6 +354,15 @@ async function authLogin(username, password) {
     user.password_hash = await hashPassword(password);
   }
   await dbRunAndSave("UPDATE users SET last_login = ? WHERE id = ?", [new Date().toISOString(), user.id]);
+
+  /* La connexion est une bonne occasion de publier la base en ligne :
+     si un compte vient d'être créé ici, il sera visible partout aussitôt. */
+  try {
+    if (window.HalidCloud && window.HalidCloud.isConfigured()) {
+      window.HalidCloud.syncNow({ force: true, silent: true }).catch(() => {});
+    }
+  } catch (e) { /* la synchronisation ne doit jamais empêcher la connexion */ }
+
   return { ok: true, user };
 }
 
@@ -729,6 +739,74 @@ async function mergeSyncPack(pack, opts = {}) {
   };
 }
 
+/* ------------------------------------------------------------------
+   BASE EN LIGNE : instantané complet et amorçage d'un appareil neuf
+   ------------------------------------------------------------------ */
+
+/** Le paquet COMPLET (toutes les lignes), pas seulement les nouveautés. */
+function buildFullPack() {
+  syncEnsureSchema();
+  const pack = {
+    format: 'halid-sync',
+    version: 1,
+    full: true,
+    device: syncDeviceId(),
+    exported_at: new Date().toISOString(),
+    tables: {},
+    counts: {}
+  };
+  SYNC_TABLES.forEach(table => {
+    const rows = syncRows(table);
+    pack.tables[table] = rows;
+    pack.counts[table] = rows.length;
+  });
+  return pack;
+}
+
+/**
+ * Vrai si cette base ne contient encore aucune donnée de gestion.
+ * Sert à reconnaître un appareil NEUF : dans ce cas, la base en ligne
+ * doit remplacer la base locale (et non fusionner), sinon le compte
+ * créé sur l'autre appareil ne pourrait jamais se connecter ici.
+ */
+function isEmptyDatabase() {
+  const count = table => {
+    try {
+      const r = dbGet(`SELECT COUNT(*) AS n FROM ${table}`);
+      return r ? (r.n || 0) : 0;
+    } catch (e) { return 0; }
+  };
+  const realUsers = count('users');
+  return realUsers <= 1 &&
+    count('reports') === 0 &&
+    count('cash_movements') === 0 &&
+    count('transfers') === 0 &&
+    count('shortages') === 0;
+}
+
+/**
+ * Remplace intégralement le contenu de la base par un paquet complet.
+ * Utilisé pour amorcer un appareil neuf à partir de la base en ligne.
+ */
+async function replaceWithPack(pack) {
+  if (!pack || pack.format !== 'halid-sync' || !pack.tables) {
+    throw new Error('Contenu de synchronisation invalide.');
+  }
+  syncEnsureSchema();
+
+  // On vide d'abord : sinon les comptes locaux (dont l'admin créé
+  // automatiquement) bloqueraient l'arrivée de ceux de la base en ligne,
+  // car la fusion rapproche les comptes par nom d'utilisateur.
+  SYNC_TABLES.slice().reverse().forEach(table => {
+    try { db.run(`DELETE FROM ${table}`); } catch (e) { /* table absente */ }
+  });
+  try { db.run('DELETE FROM sync_log'); } catch (e) { /* sans conséquence */ }
+
+  const res = await mergeSyncPack(pack, { silent: true });
+  await persistDB();
+  return res;
+}
+
 /** Import manuel depuis un fichier .halidsync choisi par l'utilisateur. */
 async function importSyncFile(file) {
   if (!file) throw new Error('Aucun fichier sélectionné.');
@@ -1078,6 +1156,7 @@ window.HalidDB = {
   notify, notificationsFor, markNotificationRead,
   exportSyncFile, importSyncFile, mergeSyncPack, buildSyncPack, syncDeviceId,
   markSyncExported, syncRows, syncCols,
+  buildFullPack, isEmptyDatabase, replaceWithPack,
   /* Transferts */
   createTransfer, transfersSummary,
   /* Caisse */
