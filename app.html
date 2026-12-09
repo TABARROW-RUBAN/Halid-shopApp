@@ -296,6 +296,37 @@
         <button class="row-link" id="scDiagnose">
           <i class="fas fa-stethoscope"></i>Voir l'état de la connexion
         </button>
+        <button class="row-link" id="scRepair">
+          <i class="fas fa-key"></i>Réparer la connexion
+        </button>
+      </div>
+
+      <!-- Réparation : une seule information à fournir (nom du projet Firebase) -->
+      <div class="modal fade" id="repairModal" tabindex="-1">
+        <div class="modal-dialog modal-dialog-centered">
+          <div class="modal-content">
+            <div class="modal-header border-0 pb-0">
+              <h6 class="modal-title fw-bold">Réparer la connexion</h6>
+              <button class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+              <p class="small text-muted mb-2">
+                Le serveur ne répond pas. Entrez le <b>nom du projet</b> Firebase
+                (celui qui apparaît dans la console, en haut de la
+                « Realtime Database »). L'application cherchera toute seule
+                la bonne adresse.
+              </p>
+              <input type="text" class="form-control mb-2" id="repairName"
+                     placeholder="Ex : halid-shop-5f2c1" autocomplete="off"
+                     autocapitalize="none" spellcheck="false">
+              <div class="small text-muted" id="repairStatus"></div>
+            </div>
+            <div class="modal-footer border-0 pt-0">
+              <button class="btn btn-light" data-bs-dismiss="modal">Annuler</button>
+              <button class="btn-red" id="repairGo">Chercher</button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="row-hint">

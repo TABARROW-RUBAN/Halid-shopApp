@@ -68,16 +68,28 @@
      ================================================================== */
   const BUILT_IN_URL = 'https://halid-shop-halid-shop.firebaseio.com';
 
-  /** Adresse active : celle inscrite dans le code, prioritaire. */
+  /**
+   * Adresse active.
+   * - Si le propriétaire a corrigé l'adresse SUR CET APPAREIL (parce que le
+   *   nom de sa base diffère de celui du code), on l'utilise : elle est
+   *   prioritaire, sinon la correction serait écrasée à chaque chargement.
+   * - Sinon, l'adresse inscrite dans le code.
+   */
   function getUrl() {
-    if (BUILT_IN_URL) return BUILT_IN_URL;
-    return cfg('url') || '';
+    const custom = cfg('url');
+    if (custom) return custom;
+    return BUILT_IN_URL || '';
   }
 
   function setUrl(raw) {
     const u = normalizeUrl(raw);
-    cfg('url', u);
+    cfg('url', u || '');
     return u;
+  }
+
+  /** Oublie la correction locale : on revient à l'adresse du code. */
+  function clearUrl() {
+    cfg('url', '');
   }
 
   /** Toujours vrai quand l'adresse est intégrée : rien à configurer. */
@@ -334,6 +346,81 @@
       from: snap.device,
       updatedAt: snap.updated_at
     };
+  }
+
+  /* ---------------- RECHERCHE AUTOMATIQUE DE LA BASE ----------------
+     Le nom de la base Firebase choisi par le propriétaire est inconnu du
+     code. Plutôt que d'imposer un lien à recopier, l'application essaie
+     elle-même les formes d'adresses les plus courantes et retient celle
+     qui répond. Le propriétaire n'a qu'à confirmer d'un appui. */
+
+  /** Extrait le nom de projet (et la région) depuis une adresse Firebase. */
+  function parseFirebaseUrl(raw) {
+    const u = normalizeUrl(raw);
+    const m = u.match(/^https:\/\/([a-z0-9-]+)\.(firebaseio\.com|firebasedatabase\.app)$/i);
+    if (!m) return null;
+    return { project: m[1], domain: m[2], url: u };
+  }
+
+  /**
+   * Teste une adresse : répond-elle en lecture ET en écriture ?
+   * @returns {Promise<{ok:boolean, statut:number|string, url:string, ecriture:boolean}>}
+   */
+  async function probeUrl(url) {
+    const base = normalizeUrl(url);
+    try {
+      const r1 = await fetch(base + '/.json', { method: 'GET', cache: 'no-store' });
+      if (r1.status === 401 || r1.status === 403) {
+        return { ok: false, statut: r1.status, url: base, motif: 'REGLES' };
+      }
+      if (!r1.ok && r1.status !== 200) {
+        return { ok: false, statut: r1.status, url: base, motif: 'ABSENTE' };
+      }
+      // On teste l'écriture : une base en lecture seule ne sert à rien.
+      const r2 = await fetch(base + '/halid/test.json', {
+        method: 'PUT',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ test: true, at: new Date().toISOString() })
+      });
+      if (r2.status === 401 || r2.status === 403) {
+        return { ok: false, statut: r2.status, url: base, motif: 'REGLES' };
+      }
+      if (!r2.ok) return { ok: false, statut: r2.status, url: base, motif: 'ECRITURE' };
+      return { ok: true, statut: 200, url: base, ecriture: true };
+    } catch (e) {
+      return { ok: false, statut: 'ECHEC', url: base, motif: 'RESEAU' };
+    }
+  }
+
+  /** Construit la liste des adresses à essayer pour un nom de projet. */
+  function candidatesFor(project) {
+    const p = String(project || '').toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-');
+    if (!p) return [];
+    const noms = [p];
+    if (!/^halid-shop-/.test(p)) noms.push('halid-shop-' + p);
+    if (/^halid-shop-/.test(p)) noms.push(p.replace(/^halid-shop-/, ''));
+
+    const domaines = ['firebaseio.com', 'firebasedatabase.app', 'europe-west1.firebasedatabase.app',
+                      'asia-southeast1.firebasedatabase.app', 'us-central1.firebasedatabase.app'];
+    const liste = [];
+    noms.forEach(n => domaines.forEach(d => liste.push('https://' + n + '.' + d)));
+    return Array.from(new Set(liste));
+  }
+
+  /**
+   * Cherche la base du propriétaire pour un nom donné.
+   * @param {string} nom  nom de projet (ex. « halid-shop »)
+   */
+  async function findBase(nom) {
+    const essays = candidatesFor(nom);
+    const resultats = [];
+    for (const url of essays) {
+      const r = await probeUrl(url);
+      resultats.push(r);
+      if (r.ok) return { trouvee: true, url: r.url, resultats };
+    }
+    return { trouvee: false, resultats };
   }
 
   /* ---------------- DIAGNOSTIC ----------------
@@ -678,12 +765,13 @@
 
   window.HalidCloud = {
     /* configuration */
-    getUrl, setUrl, normalizeUrl, isConfigured, connect, disconnect, testConnection,
+    getUrl, setUrl, normalizeUrl, clearUrl, isConfigured, connect, disconnect, testConnection,
     slugify, urlFromCode, setCode, getCode, needsSetup, markJoined, BUILT_IN_URL,
     status, lastSyncAt,
     /* actions */
     syncNow, pullMerge, pushMine, startAuto, scheduleSync,
     publishSnapshot, fetchSnapshot, bootstrapIfEmpty, diagnose,
+    parseFirebaseUrl, probeUrl, candidatesFor, findBase,
     deviceId, explain, normalizePack, packFromNode, rowsFrom
   };
 })();
