@@ -127,7 +127,11 @@ const SCHEMA_SQL = `
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     created_by INTEGER,
     last_login TEXT,
-    avatar TEXT
+    avatar TEXT,
+    /* Horodatage de la dernière modification : sert à la synchronisation
+       pour savoir quelle version est la plus récente. */
+    updated_at TEXT,
+    deleted_at TEXT
   );
   CREATE TABLE IF NOT EXISTS reports (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -251,7 +255,11 @@ function migrateSchema() {
     ['created_at', 'TEXT'],
     ['created_by', 'INTEGER'],
     ['last_login', 'TEXT'],
-    ['avatar', 'TEXT']
+    ['avatar', 'TEXT'],
+    /* Ajoutés pour la synchronisation : sans eux, impossible de savoir si un
+       compte a été modifié sur un appareil ou sur l'autre. */
+    ['updated_at', 'TEXT'],
+    ['deleted_at', 'TEXT']
   ]);
   ensureColumns('reports', [
     ['shop', "TEXT DEFAULT 'bulongo'"],
@@ -327,9 +335,27 @@ async function persistDB() {
 }
 
 /* ---------- Helpers ---------- */
-function dbRun(sql, params = []) { db.run(sql, params); persistDB(); }
+
+/**
+ * Prévient la synchronisation qu'une donnée vient de changer.
+ * Regroupé (debounce) dans cloud.js : un seul envoi même si l'utilisateur
+ * enchaîne plusieurs saisies. Ne bloque jamais l'écriture locale.
+ */
+function notifyDataChanged() {
+  try {
+    if (typeof window !== 'undefined' && window.HalidCloud && window.HalidCloud.scheduleSync) {
+      window.HalidCloud.scheduleSync();
+    }
+  } catch (e) { /* la synchronisation ne doit jamais gêner la saisie */ }
+}
+
+function dbRun(sql, params = []) { db.run(sql, params); persistDB(); notifyDataChanged(); }
 /* Comme dbRun, mais attend la fin de l'écriture dans IndexedDB */
-async function dbRunAndSave(sql, params = []) { db.run(sql, params); await persistDB(); }
+async function dbRunAndSave(sql, params = []) {
+  db.run(sql, params);
+  await persistDB();
+  notifyDataChanged();
+}
 function dbGet(sql, params = []) {
   const s = db.prepare(sql); s.bind(params);
   let row = null; if (s.step()) row = s.getAsObject(); s.free();
@@ -351,7 +377,7 @@ async function authLogin(username, password) {
   if (!check.ok) return { ok: false, error: 'Mot de passe incorrect.' };
   // Migration silencieuse vers le nouveau schéma de hash (sel aléatoire + PBKDF2)
   if (check.needsUpgrade) {
-    await dbRunAndSave("UPDATE users SET password_hash = ? WHERE id = ?", [await hashPassword(password), user.id]);
+    await dbRunAndSave("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?", [await hashPassword(password), new Date().toISOString(), user.id]);
     user.password_hash = await hashPassword(password);
   }
   await dbRunAndSave("UPDATE users SET last_login = ? WHERE id = ?", [new Date().toISOString(), user.id]);
@@ -369,7 +395,7 @@ async function authLogin(username, password) {
 
 async function authChangePassword(userId, newPassword) {
   const hash = await hashPassword(newPassword);
-  await dbRunAndSave("UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?", [hash, userId]);
+  await dbRunAndSave("UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?", [hash, new Date().toISOString(), userId]);
   return { ok: true };
 }
 
@@ -670,14 +696,52 @@ async function mergeSyncPack(pack, opts = {}) {
   }
 
   /* 1. Les comptes : on rapproche par le nom d'utilisateur. */
+  /* Les comptes ne sont pas de simples lignes : ils ont un mot de passe et
+     peuvent être MODIFIÉS (nom, permission, blocage) sur n'importe quel
+     appareil. On garde donc la version la plus récente, au lieu d'ignorer
+     silencieusement la mise à jour — c'était le bug « je change le nom et
+     l'autre appareil ne le voit pas ». */
+  let updatedUsers = 0;
   (pack.tables.users || []).forEach(row => {
-    const existing = dbGet('SELECT id FROM users WHERE username = ?', [row.username]);
-    if (existing) {
-      userMap[row.id] = existing.id;
-    } else {
+    const existing = dbGet('SELECT id, updated_at, created_at, password_hash FROM users WHERE username = ?', [row.username]);
+
+    if (!existing) {
       const newId = insertRow('users', row);
       userMap[row.id] = newId;
       added.users = (added.users || 0) + 1;
+      return;
+    }
+
+    userMap[row.id] = existing.id;
+
+    const mine = existing.updated_at || existing.created_at || '';
+    const theirs = row.updated_at || row.created_at || '';
+
+    /* On applique la version distante seulement si elle est plus récente. */
+    if (theirs && theirs > mine) {
+      const cols = syncCols('users');
+      const sets = [];
+      const vals = [];
+      ['full_name', 'role', 'shop', 'status', 'permissions', 'must_change_password',
+       'avatar', 'updated_at', 'deleted_at'].forEach(k => {
+        if (!cols.includes(k)) return;
+        if (row[k] === undefined) return;
+        sets.push(k + ' = ?');
+        vals.push(k === 'avatar' ? syncDecodeBlob(row[k]) : row[k]);
+      });
+      /* Le mot de passe n'est repris que s'il a réellement changé, pour ne
+         pas écraser un mot de passe modifié localement sans horodatage. */
+      if (row.password_hash && row.password_hash !== existing.password_hash && !existing.updated_at) {
+        sets.push('password_hash = ?');
+        vals.push(row.password_hash);
+      }
+      if (sets.length) {
+        vals.push(existing.id);
+        try {
+          db.run(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`, vals);
+          updatedUsers++;
+        } catch (e) { console.warn('Mise à jour du compte impossible :', e); }
+      }
     }
   });
 
@@ -732,6 +796,7 @@ async function mergeSyncPack(pack, opts = {}) {
   return {
     ok: true,
     added: added,
+    updatedUsers: updatedUsers,
     totalAdded: totalAdded,
     duplicates: duplicates,
     device: pack.device || 'inconnu',
@@ -818,6 +883,12 @@ async function importSyncFile(file) {
   catch (e) { throw new Error('Ce fichier n est pas un fichier de synchronisation Halid Shop.'); }
 
   return mergeSyncPack(pack);
+}
+
+/** Marque un compte comme modifié maintenant (indispensable à la synchronisation). */
+function touchUser(userId) {
+  try { db.run('UPDATE users SET updated_at = ? WHERE id = ?', [new Date().toISOString(), userId]); }
+  catch (e) { /* colonne absente sur très ancienne base : sans conséquence */ }
 }
 
 /** Petites statistiques, pour rassurer l'utilisateur après un import. */
@@ -912,6 +983,7 @@ async function createTransfer(t) {
     link: 'app.html#finance',
     created_by: t.created_by
   });
+  notifyDataChanged();
   return { ok: true };
 }
 
@@ -1022,6 +1094,7 @@ async function addCashMovement(m) {
     link: 'app.html#finance',
     created_by: m.created_by
   });
+  notifyDataChanged();
   return { ok: true };
 }
 
@@ -1065,6 +1138,7 @@ async function addShortage(s) {
     link: 'app.html#finance',
     created_by: s.created_by
   });
+  notifyDataChanged();
   return { ok: true };
 }
 
@@ -1156,7 +1230,7 @@ window.HalidDB = {
   /* Notifications */
   notify, notificationsFor, markNotificationRead,
   exportSyncFile, importSyncFile, mergeSyncPack, buildSyncPack, syncDeviceId,
-  markSyncExported, syncRows, syncCols,
+  markSyncExported, syncRows, syncCols, touchUser, notifyDataChanged,
   buildFullPack, isEmptyDatabase, replaceWithPack,
   /* Transferts */
   createTransfer, transfersSummary,

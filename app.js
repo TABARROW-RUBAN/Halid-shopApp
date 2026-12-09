@@ -947,20 +947,26 @@
 
       if (id) {
         await HalidDB.runAndSave(
-          "UPDATE users SET full_name=?, username=?, permissions=?, role=?, shop=? WHERE id=? AND role != 'admin_supreme'",
-          [name, user, effectivePerms, role, effectiveShop, id]);
-        if (pw) await HalidDB.runAndSave('UPDATE users SET password_hash=?, must_change_password=1 WHERE id=?', [await HalidDB.hashPassword(pw), id]);
+          "UPDATE users SET full_name=?, username=?, permissions=?, role=?, shop=?, updated_at=? WHERE id=? AND role != 'admin_supreme'",
+          [name, user, effectivePerms, role, effectiveShop, new Date().toISOString(), id]);
+        if (pw) await HalidDB.runAndSave('UPDATE users SET password_hash=?, must_change_password=1, updated_at=? WHERE id=?', [await HalidDB.hashPassword(pw), new Date().toISOString(), id]);
         if (+id === me.id) { me.full_name = name; me.shop = shop; paintMe(); }
         toast('Compte mis à jour !');
       } else {
         if (!pw) return toast('Mot de passe requis pour la création.', 'error');
         await HalidDB.runAndSave(
-          "INSERT INTO users (username,full_name,password_hash,role,shop,status,must_change_password,permissions,created_by) VALUES (?,?,?,?,?,'active',1,?,?)",
-          [user, name, await HalidDB.hashPassword(pw), role, effectiveShop, effectivePerms, me.id]);
+          "INSERT INTO users (username,full_name,password_hash,role,shop,status,must_change_password,permissions,created_by,updated_at) VALUES (?,?,?,?,?,'active',1,?,?,?)",
+          [user, name, await HalidDB.hashPassword(pw), role, effectiveShop, effectivePerms, me.id, new Date().toISOString()]);
         toast('Compte créé : ' + user + (roleIsAdmin ? ' — administrateur (les 2 boutiques)' : ' (' + HalidDB.shopLabel(effectiveShop) + ')'));
       }
       M.user.hide();
       loadUsers();
+
+      /* Publication immédiate : le nouveau compte (ou la modification) doit
+         être visible sur les autres appareils sans attendre. */
+      if (window.HalidCloud && HalidCloud.isConfigured()) {
+        HalidCloud.syncNow({ force: true, silent: true }).catch(() => {});
+      }
     } catch (err) {
       console.error(err);
       toast('Erreur : ' + (err.message || err), 'error');
