@@ -1,5 +1,49 @@
 # Journal des modifications
 
+## Version 15 — décembre 2026
+
+### La synchronisation échouait en SILENCE : c'est corrigé
+
+**Symptôme** : deux appareils avec des comptes totalement différents, comme
+deux applications séparées. Aucun message d'erreur, donc impossible de
+diagnostiquer.
+
+**Cause racine** : une réponse **HTTP 404** à l'écriture était traitée comme
+« case encore vide, c'est normal ». Or un 404 à l'écriture signifie que **la
+base n'existe pas à cette adresse** — typiquement parce que le nom de la base
+ne correspond pas à celui inscrit dans le code (`BUILT_IN_URL`). L'application
+croyait avoir publié ; elle n'écrivait nulle part.
+
+Firebase a également changé le format des adresses : les bases récentes
+utilisent `<nom>.firebasedatabase.app` et non `<nom>.firebaseio.com`.
+
+**Corrections** :
+- Un 404 en écriture lève désormais une erreur explicite (`BASE_INTROUVABLE`).
+- **Nouveau diagnostic** : *Mon profil → « Voir l'état de la connexion »*.
+  Il affiche l'adresse utilisée, le statut de lecture, le statut d'écriture,
+  le contenu réel du serveur et celui de l'appareil. Un échec devient enfin
+  lisible.
+- Diagnostic testé sur trois mondes : base inexistante, base qui refuse
+  (règles), base fonctionnelle.
+
+### Changement de nom personnel mal synchronisé
+
+« Modifier mon nom » écrivait dans la base sans horodater la modification :
+la fusion ne pouvait pas savoir que c'était la version la plus récente.
+`updated_at` est maintenant renseigné (`app.js`).
+
+### Tests
+
+| Suite | Résultat |
+|---|---|
+| Diagnostic (base inexistante / refus / OK) | **7/7** |
+| Scénario réel (nom modifié, compte créé, caisse) | **9/9** |
+| Synchronisation complète | **29/29** |
+| Nom d'équipe | **5/5** |
+| Non-régression métier | **8/8** |
+
+---
+
 ## Version 14 — décembre 2026
 
 ### Les modifications de compte se synchronisent enfin
