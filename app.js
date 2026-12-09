@@ -7,7 +7,49 @@
 (function () {
   'use strict';
 
-  const $ = id => document.getElementById(id);
+  /**
+   * Récupération d'élément TOLÉRANTE.
+   *
+   * Avant : un seul identifiant absent du HTML (élément renommé, version de
+   * cache mélangée, etc.) faisait lever une erreur dans init(), et l'écran
+   * restait BLANC sans le moindre message. C'est arrivé en production.
+   *
+   * Maintenant : l'élément manquant renvoie un objet inerte sur lequel toute
+   * opération est sans effet (affecter une propriété, appeler une méthode,
+   * chaîner). L'application continue de fonctionner et l'oubli est signalé
+   * dans la console sous le nom « élément introuvable ».
+   */
+  const EL_HORS_LIGNE = (id) => {
+    const cible = { __idManquant: id };
+    const piege = new Proxy(cible, {
+      get(t, k) {
+        if (k === '__idManquant') return id;
+        if (k === 'length') return 0;
+        if (k === 'value') return '';
+        if (k === 'textContent' || k === 'innerHTML') return '';
+        if (k === 'classList') return { add() {}, remove() {}, toggle() {}, contains() { return false; } };
+        if (k === 'style') return new Proxy({}, { get: () => '', set: () => true });
+        if (k === 'dataset') return {};
+        if (k === 'focus' || k === 'blur' || k === 'click' || k === 'remove' || k === 'appendChild') return () => {};
+        if (k === 'querySelector') return () => null;
+        if (k === 'querySelectorAll') return () => [];
+        return () => {};
+      },
+      set() { return true; }
+    });
+    return piege;
+  };
+
+  let __manquantsSignales = {};
+  const $ = id => {
+    const el = document.getElementById(id);
+    if (el) return el;
+    if (!__manquantsSignales[id]) {
+      __manquantsSignales[id] = true;
+      console.warn('[Halid Shop] élément introuvable dans le HTML : #' + id);
+    }
+    return EL_HORS_LIGNE(id);
+  };
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   const PERMS = [
@@ -1089,6 +1131,37 @@
   /* Diagnostic lisible : montre l'adresse utilisée, la réponse du serveur
      et l'erreur exacte. Indispensable quand la synchronisation échoue
      silencieusement. */
+  /* ---------- REPARTIR DE ZÉRO ----------
+     Efface le contenu publié sur le serveur, puis republie la base de CET
+     appareil. Les autres appareils, en se reconnectant, récupèrent cette
+     base et deviennent identiques. Aucune donnée locale n'est touchée. */
+
+  $('scWipe').onclick = async () => {
+    const ok1 = confirm(
+      'REPARTIR DE ZÉRO\n\n' +
+      'Ceci efface tout ce qui est publié sur le serveur, puis y republie ' +
+      'les données de CET appareil.\n\n' +
+      'Aucune donnée de cet appareil n\'est supprimée.\n\n' +
+      'Ensuite, sur chaque autre appareil : fermez l\'application, ' +
+      'rouvrez-la et reconnectez-vous. Il adoptera cette base.\n\n' +
+      'Continuer ?'
+    );
+    if (!ok1) return;
+
+    const ok2 = confirm('Dernière vérification : effacer la base en ligne ?');
+    if (!ok2) return;
+
+    const res = await HalidCloud.wipeRemote();
+    if (!res.ok) return toast(res.error || 'Effacement impossible.', 'error');
+
+    const s2 = await HalidCloud.syncNow({ force: true, silent: true });
+    if (!s2.ok) return toast('Base effacée, mais republication impossible : ' + (s2.error || ''), 'error');
+
+    toast('Base réinitialisée. Rouvrez l\'application sur les autres appareils.');
+    refreshSyncCard();
+    setTimeout(() => location.reload(), 1600);
+  };
+
   /* ---------- RÉPARATION DE LA CONNEXION ----------
      Le nom de la base Firebase est inconnu du code. On le demande UNE fois,
      sous sa forme la plus simple (nom du projet), puis l'application teste
@@ -1488,9 +1561,106 @@
     });
   }
 
+  /** Affiche une erreur à l'écran. Une page blanche muette est inacceptable :
+      l'utilisateur doit pouvoir lire (et photographier) le problème. */
+  function afficherErreurFatale(err) {
+    try {
+      if (window.HalidSplash) window.HalidSplash.ready();
+      const deja = document.getElementById('fatalBanner');
+      if (deja) return;
+      const d = document.createElement('div');
+      d.id = 'fatalBanner';
+      d.setAttribute('style', [
+        'position:fixed', 'inset:0', 'z-index:99999', 'background:#fff',
+        'padding:24px 18px', 'overflow:auto', 'font-family:system-ui,sans-serif'
+      ].join(';'));
+      d.innerHTML =
+        '<div style="max-width:520px;margin:40px auto">' +
+        '<div style="font-size:20px;font-weight:800;color:#d81e2c;margin-bottom:8px">' +
+        'L\'application n\'a pas pu démarrer</div>' +
+        '<p style="color:#444;font-size:14px;line-height:1.5">' +
+        'Photographiez ce message ou copiez-le : il indique exactement ce qui bloque.</p>' +
+        '<pre style="background:#f5f5f7;border-radius:10px;padding:12px;font-size:12px;' +
+        'white-space:pre-wrap;word-break:break-word;color:#222">' +
+        esc(String(err && (err.stack || err.message) || err)) + '</pre>' +
+        '<button onclick="location.reload()" style="margin-top:14px;width:100%;padding:14px;' +
+        'background:#d81e2c;color:#fff;border:0;border-radius:999px;font-weight:700;font-size:15px">' +
+        'Recharger</button>' +
+        '<button onclick="localStorage.clear();location.reload()" style="margin-top:10px;width:100%;' +
+        'padding:14px;background:#fff;color:#d81e2c;border:1.5px solid #d81e2c;border-radius:999px;' +
+        'font-weight:700;font-size:15px">Réinitialiser cet appareil</button>' +
+        '</div>';
+      document.body.appendChild(d);
+    } catch (_) { /* dernier recours : ne rien aggraver */ }
+  }
+
+  window.addEventListener('error', ev => {
+    console.error(ev.error || ev.message);
+    afficherErreurFatale(ev.error || ev.message);
+  });
+  window.addEventListener('unhandledrejection', ev => {
+    console.error(ev.reason);
+  });
+
+  /**
+   * CHIEN DE GARDE.
+   *
+   * Un écran blanc sans explication est le pire symptôme possible : impossible
+   * à diagnostiquer, impossible à décrire. Ce surveillant vérifie, 6 secondes
+   * après le démarrage, que quelque chose est réellement affiché et que
+   * l'utilisateur n'est pas coincé derrière l'écran de démarrage. Sinon, il
+   * affiche un écran de secours avec un bouton de réparation.
+   */
+  function texteVisible() {
+    /* `innerText` n'existe pas partout (et dépend du rendu) : on prend le
+       premier moyen disponible. Une erreur ici ne doit jamais empêcher le
+       surveillant de réagir. */
+    const b = document.body;
+    if (!b) return '';
+    let t = '';
+    try { t = b.innerText || ''; } catch (e) { /* ignore */ }
+    if (!t) {
+      try { t = b.textContent || ''; } catch (e) { /* ignore */ }
+    }
+    return String(t).replace(/\s+/g, ' ').trim();
+  }
+
+  function verifierAffichage() {
+    try {
+      const banner = document.getElementById('fatalBanner');
+      if (banner) return;
+
+      let splashCache = false;
+      try {
+        splashCache = !!(window.HalidSplash && window.HalidSplash.isVisible
+          && window.HalidSplash.isVisible());
+      } catch (e) { splashCache = false; }
+
+      const visible = texteVisible();
+      const videoEmpty = visible.length < 30;
+
+      if (videoEmpty || splashCache) {
+        console.warn('[Halid Shop] chien de garde : écran vide détecté', { videoEmpty, splashCache });
+        afficherErreurFatale(
+          new Error(
+            (splashCache ? 'L\'écran de démarrage ne se libère pas. ' : 'La page est restée vide. ') +
+            'Causes possibles : données locales corrompues, mémoire insuffisante, ' +
+            'ou chargement incomplet des scripts. Utilisez « Réinitialiser cet appareil ».'
+          )
+        );
+      }
+    } catch (e) {
+      /* Dernier recours : même si la détection échoue, on n'abandonne pas
+         l'utilisateur devant un écran vide. */
+      afficherErreurFatale(e);
+    }
+  }
+
   document.addEventListener('DOMContentLoaded', () => init().catch(e => {
     console.error(e);
-    if (window.HalidSplash) window.HalidSplash.ready();
-    toast('Erreur de démarrage : ' + e.message, 'error');
+    afficherErreurFatale(e);
   }));
+
+  setTimeout(verifierAffichage, 6000);
+  window.addEventListener('load', () => setTimeout(verifierAffichage, 6000));
 })();
