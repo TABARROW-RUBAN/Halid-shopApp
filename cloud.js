@@ -33,6 +33,7 @@
 
   let running = false;
   let lastPush = 0;
+  let lastPublish = 0;
   let lastResult = null;
 
   /* ---------------- Réglages enregistrés sur l'appareil ---------------- */
@@ -126,6 +127,54 @@
   /* ---------------- Lecture / écriture ---------------- */
 
   /**
+   * Firebase éclate les tableaux en objets indexés (« 0 », « 1 », …) et
+   * supprime les valeurs nulles. On reconstruit donc des tableaux propres
+   * avant de fusionner.
+   */
+  function rowsFrom(node) {
+    if (!node) return [];
+    if (Array.isArray(node)) return node.filter(r => r && typeof r === 'object');
+    return Object.keys(node)
+      .sort((a, b) => Number(a) - Number(b))
+      .map(k => node[k])
+      .filter(r => r && typeof r === 'object');
+  }
+
+  /** Transforme le nœud « tables » de Firebase en paquet de synchronisation. */
+  function packFromNode(tablesNode) {
+    const tables = {};
+    const counts = {};
+    SYNC_TABLES_FOR_READ.forEach(t => {
+      const rows = rowsFrom(tablesNode && tablesNode[t]);
+      tables[t] = rows;
+      counts[t] = rows.length;
+    });
+    return { format: 'halid-sync', version: 1, full: true, tables, counts };
+  }
+
+  /**
+   * Firebase stocke les tableaux comme des objets indexés (« 0 », « 1 »…).
+   * Tout paquet relu depuis le serveur doit donc être normalisé, sinon la
+   * fusion reçoit un objet là où elle attend un tableau.
+   */
+  function normalizePack(pack) {
+    if (!pack || !pack.tables) return pack;
+    const out = Object.assign({}, pack, { tables: {}, counts: {} });
+    SYNC_TABLES_FOR_READ.forEach(t => {
+      const rows = rowsFrom(pack.tables[t]);
+      out.tables[t] = rows;
+      out.counts[t] = rows.length;
+    });
+    // Tables inconnues conservées telles quelles (versions futures).
+    Object.keys(pack.tables).forEach(t => {
+      if (!SYNC_TABLES_FOR_READ.includes(t)) out.tables[t] = pack.tables[t];
+    });
+    return out;
+  }
+
+  const SYNC_TABLES_FOR_READ = ['users', 'reports', 'transfers', 'cash_movements', 'shortages', 'notifications'];
+
+  /**
    * Récupère toutes les cases d'un coup (une seule requête).
    * @returns {Object} { APPAREIL: {pack, updated_at, ...}, ... }
    */
@@ -146,6 +195,74 @@
     await httpJson('PUT', pathFor('boxes/' + encodeURIComponent(deviceId())), box);
   }
 
+  /* ---------------- Base en ligne (référence) ---------------- */
+
+  /**
+   * Publie la base COMPLÈTE de cet appareil dans l'espace en ligne.
+   * C'est ce qui permet à un appareil neuf de retrouver les comptes
+   * existants, et donc de se connecter normalement.
+   */
+  async function publishSnapshot(force) {
+    const now = Date.now();
+    if (!force && now - lastPublish < MIN_PUSH_INTERVAL_MS) {
+      return { skipped: true, reason: 'trop-recent' };
+    }
+    if (!navigator.onLine) return { skipped: true, reason: 'hors-ligne' };
+
+    const pack = HalidDB.buildFullPack();
+    const payload = {
+      device: deviceId(),
+      updated_at: new Date().toISOString(),
+      tables: pack.tables,
+      counts: pack.counts,
+      platform: (navigator.userAgent || '').slice(0, 120)
+    };
+
+    await httpJson('PUT', pathFor('snapshot'), payload);
+    lastPublish = now;
+    return { published: Object.values(pack.counts).reduce((a, b) => a + b, 0), counts: pack.counts };
+  }
+
+  /** Lit la base en ligne et renvoie { ok, updated_at, device, pack }. */
+  async function fetchSnapshot() {
+    const node = await httpJson('GET', pathFor('snapshot'));
+    if (!node || !node.tables) return { ok: false, empty: true };
+    return {
+      ok: true,
+      updated_at: node.updated_at || '',
+      device: node.device || '',
+      counts: node.counts || {},
+      pack: packFromNode(node.tables)
+    };
+  }
+
+  /**
+   * Amorce un appareil NEUF : si la base locale est vide et que l'espace
+   * en ligne contient des comptes, on remplace la base locale par celle
+   * en ligne. C'est la pièce qui manquait : sans elle, un téléphone neuf
+   * ne pouvait jamais retrouver les comptes créés sur l'ordinateur.
+   * @returns {Object} { seeded:boolean, stats }
+   */
+  async function bootstrapIfEmpty() {
+    if (!isConfigured()) return { seeded: false, reason: 'non-configure' };
+    if (!HalidDB.isEmptyDatabase()) return { seeded: false, reason: 'base-locale-remplie' };
+
+    const snap = await fetchSnapshot();
+    if (!snap.ok) return { seeded: false, reason: 'base-en-ligne-vide' };
+
+    const users = (snap.pack.counts && snap.pack.counts.users) || 0;
+    if (users === 0) return { seeded: false, reason: 'aucun-compte-en-ligne' };
+
+    await HalidDB.replaceWithPack(snap.pack);
+    return {
+      seeded: true,
+      users: users,
+      counts: snap.pack.counts,
+      from: snap.device,
+      updatedAt: snap.updated_at
+    };
+  }
+
   /* ---------------- Synchronisation ---------------- */
 
   /**
@@ -164,7 +281,7 @@
     for (const device of Object.keys(boxes)) {
       if (device === me) continue;               // ses propres données
       try {
-        const r = await HalidDB.mergeSyncPack(boxes[device].pack, { silent: true });
+        const r = await HalidDB.mergeSyncPack(normalizePack(boxes[device].pack), { silent: true });
         received += r.totalAdded;
         duplicates += r.duplicates;
         Object.keys(r.added).forEach(k => { added[k] = (added[k] || 0) + r.added[k]; });
@@ -232,6 +349,16 @@
       if (pushed.sent) result.sent = pushed.sent;
       result.nothingToSend = !!pushed.skipped;
 
+      /* On republie la base complète pour qu'un appareil neuf puisse
+         retrouver les comptes. C'est peu coûteux : une seule écriture. */
+      try {
+        const pub = await publishSnapshot(opts.force);
+        if (pub.published) result.published = pub.published;
+      } catch (e) {
+        console.warn('Publication de la base :', e);
+        if (!result.error) result.error = explain(e);
+      }
+
       result.ok = true;
     } catch (e) {
       console.error('Synchronisation :', e);
@@ -286,8 +413,25 @@
       cfg('url', '');                      // on n'enregistre pas une adresse invalide
       return { ok: false, error: test.error, url };
     }
+    /* Si cet appareil est neuf (aucune donnée), on récupère d'abord la base
+       en ligne : c'est ce qui permet de se connecter avec un compte créé
+       ailleurs, sans passer par la case « Super admin ». */
+    let seeded = null;
+    try {
+      const snap = await fetchSnapshot();
+      if (snap.ok && HalidDB.isEmptyDatabase()) {
+        const n = (snap.pack.counts && snap.pack.counts.users) || 0;
+        if (n > 0) {
+          const r = await HalidDB.replaceWithPack(snap.pack);
+          seeded = { users: n, counts: snap.pack.counts, added: r.totalAdded };
+        }
+      }
+    } catch (e) {
+      console.warn('Amorçage :', e);
+    }
+
     const res = await syncNow({ force: true, silent: true });
-    return { ok: true, url, test, sync: res };
+    return { ok: true, url, test, sync: res, seeded };
   }
 
   function disconnect() {
@@ -351,6 +495,7 @@
     status, lastSyncAt,
     /* actions */
     syncNow, pullMerge, pushMine, startAuto,
-    deviceId, explain
+    publishSnapshot, fetchSnapshot, bootstrapIfEmpty,
+    deviceId, explain, normalizePack, packFromNode, rowsFrom
   };
 })();

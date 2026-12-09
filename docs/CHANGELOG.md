@@ -1,5 +1,62 @@
 # Journal des modifications
 
+## Version 10 — décembre 2026
+
+### Un appareil NEUF peut enfin se connecter avec un compte créé ailleurs
+
+C'était le défaut de conception le plus grave des versions précédentes.
+
+**Le problème.** La synchronisation ne démarrait qu'**après** la connexion.
+Or sur un téléphone neuf, aucun compte n'existe : impossible de se connecter,
+donc la synchronisation ne démarrait jamais. L'appareil restait bloqué sur
+l'écran de connexion, obligé de recréer un Super admin et de changer de mot
+de passe — sans jamais voir les données de l'autre appareil.
+
+**La correction, en trois parties :**
+
+1. **La base en ligne devient la référence** (`cloud.js` :
+   `publishSnapshot` / `fetchSnapshot`). À chaque synchronisation,
+   l'application publie la base **complète** dans l'espace en ligne.
+2. **Amorçage d'un appareil neuf** (`bootstrapIfEmpty`, `replaceWithPack`).
+   Si la base locale est **vide** et que la base en ligne contient des
+   comptes, elle est téléchargée et remplace la base locale. Un appareil qui
+   contient déjà des données **n'est jamais écrasé**.
+3. **Le réglage se fait depuis l'écran de connexion** (`index.html`). Un
+   panneau « Synchroniser cet appareil » permet de coller l'adresse et de
+   récupérer les données **avant** de se connecter. Ensuite, la connexion
+   normale fonctionne, avec le mot de passe choisi sur l'autre appareil.
+
+La synchronisation est également relancée après chaque connexion réussie :
+un compte créé à l'instant devient visible partout immédiatement.
+
+### Bugs corrigés pendant le développement
+
+- **Firebase transforme les tableaux en objets indexés** (`{"0": {...}}`).
+  `pullMerge` transmettait ces objets à la fusion, qui attend un tableau :
+  chaque paquet était silencieusement ignoré. `normalizePack()` reconstruit
+  désormais les tableaux avant toute fusion.
+- `replaceWithPack()` vide les tables **avant** de fusionner : sinon l'admin
+  créé automatiquement sur l'appareil neuf bloquait l'arrivée des comptes de
+  la base en ligne (la fusion rapproche les comptes par nom d'utilisateur).
+- `syncDeviceId()` renvoyait la **ligne** SQL au lieu de la valeur, produisant
+  un identifiant `[object Object]` (corrigé en version 9, vérifié ici).
+- Coquille CSS (`color: #4a5costs`) dans le panneau de synchronisation.
+
+### Tests
+
+| Suite | Résultat |
+|---|---|
+| Appareil neuf → récupération → connexion | **23/23** |
+| Synchronisation automatique (2 appareils, faux Firebase) | **20/20** |
+| Fusion par fichier | **20/20** |
+| Non-régression métier | **8/8** |
+
+Le scénario testé est exactement celui décrit par le propriétaire : comptes
+créés sur l'appareil A, appareil B vierge, connexion sur B avec l'identifiant
+et le mot de passe de A, sans changement de mot de passe imposé.
+
+---
+
 ## Version 9 — décembre 2026
 
 ### Synchronisation AUTOMATIQUE entre appareils

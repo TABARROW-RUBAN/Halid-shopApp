@@ -7,6 +7,34 @@ Tout est gratuit. Aucune carte bancaire n'est demandée.
 
 ---
 
+## Le cas important : un nouvel appareil
+
+C'est la situation qui posait problème avant :
+
+> « J'ai créé mon compte sur l'ordinateur. Sur le téléphone, je veux entrer
+> juste l'identifiant et le mot de passe — mais le téléphone ne connaît même
+> pas ces comptes. »
+
+**C'est corrigé.** Sur un appareil neuf :
+
+1. Ouvrez l'application. En bas de l'écran de connexion, appuyez sur
+   **« Synchroniser cet appareil »**.
+2. Collez l'**adresse de votre base en ligne** (la même que sur l'ordinateur).
+3. Appuyez sur **« Récupérer mes données »**.
+
+L'application télécharge alors les comptes, les rapports, la caisse, les
+transferts et les manquants. **Ensuite vous vous connectez normalement** avec
+l'identifiant et le mot de passe créés sur l'autre appareil. Aucun passage
+obligé par le « Super admin », aucun changement de mot de passe imposé.
+
+Une fois l'adresse enregistrée, l'appareil se resynchronise **tout seul** à
+chaque ouverture.
+
+> Cette récupération ne remplace la base locale que si celle-ci est **vide**.
+> Un appareil qui contient déjà des données n'est jamais écrasé.
+
+---
+
 ## En résumé
 
 1. Vous créez **un espace de stockage gratuit** chez Google (Firebase). C'est
@@ -64,12 +92,19 @@ Tout est gratuit. Aucune carte bancaire n'est demandée.
 
 ## Étape 3 — Connecter le téléphone
 
-1. Sur le téléphone, ouvrez la même application.
-2. **Mon profil** → carte **Synchronisation** → collez **la même adresse**.
-3. Appuyez sur **« Connecter cet appareil »**.
+1. Sur le téléphone, ouvrez l'application. Comme aucun compte n'y existe
+   encore, utilisez le panneau en bas de l'**écran de connexion** :
+   **« Synchroniser cet appareil »**.
+2. Collez **la même adresse** que sur l'ordinateur.
+3. Appuyez sur **« Récupérer mes données »**.
 
-À cet instant, le téléphone récupère tout ce que l'ordinateur avait déjà
-saisi.
+À cet instant, le téléphone récupère tous les comptes et toutes les données
+déjà saisies sur l'ordinateur. **Connectez-vous ensuite normalement** avec
+votre identifiant et votre mot de passe habituels.
+
+Si vous êtes déjà connecté sur le téléphone et voulez seulement relier
+l'appareil : **Mon profil** → carte **Synchronisation** → collez l'adresse →
+**« Connecter cet appareil »**.
 
 ---
 
@@ -89,6 +124,22 @@ Ce que vous voyez dans la carte :
 | Point **vert** | Tout fonctionne, les données circulent |
 | Point **rouge** | Un problème : le message affiché explique lequel |
 | Point **gris** | Pas encore configuré, ou appareil hors ligne |
+
+---
+
+## Comment les comptes voyagent
+
+L'application publie la **base complète** dans l'espace en ligne à chaque
+synchronisation (comptes, rapports, caisse, transferts, manquants). C'est ce
+qui permet à un appareil neuf de retrouver les comptes existants.
+
+Chaque appareil dépose aussi ses nouveautés dans sa propre case, pour que les
+données circulent dans les deux sens sans que personne n'écrase personne.
+
+Attention : **les mots de passe ne partent jamais en clair**. Seule une
+empreinte non réversible est transmise — c'est suffisant pour vérifier un mot
+de passe, mais impossible à lire. Cela signifie que si vous oubliez un mot de
+passe, personne ne peut le retrouver : il faudra le réinitialiser.
 
 ---
 
