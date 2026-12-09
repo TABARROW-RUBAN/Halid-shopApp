@@ -884,6 +884,8 @@
     $('newUsername').value = edit ? u.username : '';
     $('newPassword').value = '';
     $('newShop').value = edit ? u.shop : me.shop;
+    if ($('newRole')) $('newRole').value = edit ? (u.role === 'admin_supreme' ? 'admin' : u.role) : 'worker';
+    syncShopField();
     $('newShop').disabled = false;
     $('newRole').value = edit ? u.role : 'worker';
     $('newRole').disabled = !isSupreme();
@@ -901,6 +903,20 @@
     M.user.show();
   }
 
+  /* Un administrateur gère LES DEUX boutiques : le choix de boutique ne le
+     concerne pas. Seuls les travailleurs sont rattachés à une boutique. */
+  function syncShopField() {
+    const role = $('newRole') ? $('newRole').value : 'worker';
+    const isAdmin = role === 'admin' || role === 'admin_supreme';
+    if ($('shopField')) $('shopField').style.display = isAdmin ? 'none' : 'block';
+    if ($('adminShopInfo')) $('adminShopInfo').style.display = isAdmin ? 'block' : 'none';
+    // L'admin n'a pas besoin de choisir des permissions : il a tout.
+    const permBox = $('permList');
+    if (permBox && permBox.parentElement) {
+      permBox.parentElement.style.opacity = isAdmin ? '.45' : '1';
+    }
+  }
+
   async function saveUser() {
     const btn = $('saveUserBtn');
     try {
@@ -911,19 +927,28 @@
       const shop = $('newShop').value;
       if (!name || !user) return toast('Nom et identifiant requis.', 'error');
       if (/\s/.test(user)) return toast("L'identifiant ne doit pas contenir d'espaces.", 'error');
-      if (!shop) return toast('Choisissez la boutique du compte.', 'error');
+      const roleSel = isSupreme() ? $('newRole').value : 'worker';
+      const roleIsAdmin = roleSel === 'admin' || roleSel === 'admin_supreme';
+      if (!roleIsAdmin && !shop) return toast('Choisissez la boutique du compte.', 'error');
       if (pw && pw.length < 6) return toast('Mot de passe : 6 caractères minimum.', 'error');
       const dup = HalidDB.get('SELECT id FROM users WHERE username = ? COLLATE NOCASE AND id != ?', [user, id || 0]);
       if (dup) return toast('Cet identifiant existe déjà.', 'error');
 
       const permStr = JSON.stringify(PERMS.map(x => x[0]).filter(k => $('p_' + k).checked));
       const role = isSupreme() ? $('newRole').value : 'worker';
+
+      /* Un administrateur gère les deux boutiques : on ne lui rattache pas
+         une boutique en particulier (sa boutique reste sa base de travail
+         pour la saisie, mais ses droits couvrent tout). */
+      const isAdminRole = role === 'admin' || role === 'admin_supreme';
+      const effectiveShop = isAdminRole ? (shop || 'bulongo') : shop;
+      const effectivePerms = isAdminRole ? JSON.stringify(['all']) : permStr;
       btn.disabled = true;
 
       if (id) {
         await HalidDB.runAndSave(
           "UPDATE users SET full_name=?, username=?, permissions=?, role=?, shop=? WHERE id=? AND role != 'admin_supreme'",
-          [name, user, permStr, role, shop, id]);
+          [name, user, effectivePerms, role, effectiveShop, id]);
         if (pw) await HalidDB.runAndSave('UPDATE users SET password_hash=?, must_change_password=1 WHERE id=?', [await HalidDB.hashPassword(pw), id]);
         if (+id === me.id) { me.full_name = name; me.shop = shop; paintMe(); }
         toast('Compte mis à jour !');
@@ -931,8 +956,8 @@
         if (!pw) return toast('Mot de passe requis pour la création.', 'error');
         await HalidDB.runAndSave(
           "INSERT INTO users (username,full_name,password_hash,role,shop,status,must_change_password,permissions,created_by) VALUES (?,?,?,?,?,'active',1,?,?)",
-          [user, name, await HalidDB.hashPassword(pw), role, shop, permStr, me.id]);
-        toast('Compte créé : ' + user + ' (' + HalidDB.shopLabel(shop) + ')');
+          [user, name, await HalidDB.hashPassword(pw), role, effectiveShop, effectivePerms, me.id]);
+        toast('Compte créé : ' + user + (roleIsAdmin ? ' — administrateur (les 2 boutiques)' : ' (' + HalidDB.shopLabel(effectiveShop) + ')'));
       }
       M.user.hide();
       loadUsers();
@@ -1020,7 +1045,10 @@
 
     $('scSetup').style.display = st.configured ? 'none' : 'block';
     $('scReady').style.display = st.configured ? 'block' : 'none';
-    if (!st.configured) { $('scUrl').value = ''; }
+    if (!st.configured) { if ($('scCode')) $('scCode').value = ''; }
+    else if ($('scCode') && window.HalidCloud && HalidCloud.getCode) {
+      $('scCode').value = HalidCloud.getCode();
+    }
 
     if (!st.configured) {
       dot.className = 'sc-dot';
@@ -1072,17 +1100,23 @@
   };
 
   $('scConnect').onclick = async () => {
-    const raw = $('scUrl').value.trim();
-    if (!raw) { toast('Collez d’abord l’adresse de votre espace.', 'error'); return; }
+    const code = $('scCode').value.trim();
+    if (!code) { toast('Choisissez un nom d’équipe.', 'error'); return; }
+    if (HalidCloud.slugify(code).length < 3) {
+      toast('Le nom d’équipe doit contenir au moins 3 lettres.', 'error'); return;
+    }
     const btn = $('scConnect');
     btn.disabled = true;
     btn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Connexion…';
     try {
-      const res = await HalidCloud.connect(raw);
+      HalidCloud.setCode(code);
+      const res = await HalidCloud.connect(HalidCloud.urlFromCode(code));
       if (!res.ok) {
-        alert('Connexion impossible\n\n' + res.error +
-          '\n\nVérifiez que l’adresse est complète (elle commence par https://) ' +
-          'et que les règles de la base autorisent la lecture et l’écriture.');
+        HalidCloud.setCode('');
+        alert('Équipe introuvable\n\n' +
+          'Vérifiez le nom d’équipe : il doit être écrit exactement pareil ' +
+          'que sur l’autre appareil, et les règles de la base doivent ' +
+          'autoriser la lecture et l’écriture.');
         return;
       }
       const n = (res.sync && res.sync.received) || 0;
@@ -1128,7 +1162,7 @@
   };
 
   $('scRefresh').onclick = async () => {
-    if (!HalidCloud.isConfigured()) { $('scUrl').focus(); return; }
+    if (!HalidCloud.isConfigured()) { if ($('scCode')) $('scCode').focus(); return; }
     $('scRefresh').classList.add('spin');
     try {
       const res = await HalidCloud.syncNow({ force: true, silent: true });
@@ -1152,23 +1186,7 @@
     toast('Appareil déconnecté.');
   };
 
-  $('scGuide').onclick = () => {
-    alert(
-      'COMMENT OBTENIR VOTRE ESPACE GRATUIT\n\n' +
-      '1. Allez sur console.firebase.google.com et connectez-vous avec un compte Google.\n\n' +
-      '2. « Créer un projet », donnez-lui un nom, puis continuez.\n\n' +
-      '3. Dans le menu de gauche : « Realtime Database » → « Créer une base de données ». ' +
-      'Choisissez l’emplacement le plus proche, puis le mode « Test ».\n\n' +
-      '4. Onglet « Règles » : mettez exactement ceci :\n' +
-      '{ "rules": { ".read": true, ".write": true } }\n' +
-      'puis « Publier ».\n\n' +
-      '5. En haut de la base, copiez l’adresse qui commence par https:// ' +
-      '(elle finit par .firebasedatabase.app ou .firebaseio.com).\n\n' +
-      '6. Collez cette adresse ici sur CHAQUE appareil, et appuyez sur « Connecter ».\n\n' +
-      'C’est gratuit et sans carte bancaire. Le guide détaillé est dans le fichier ' +
-      'docs/GUIDE-SYNCHRONISATION.md du projet.'
-    );
-  };
+
 
   function bind() {
     document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => show(b.dataset.go));
@@ -1186,6 +1204,7 @@
     $('btnCreateReport').onclick = newReport;
     $('btnOpenCreateUser').onclick = () => openUser();
     $('saveUserBtn').onclick = saveUser;
+    if ($('newRole')) $('newRole').onchange = syncShopField;
     $('btnNewMovement').onclick = openCash;
     $('saveCashBtn').onclick = saveCash;
     $('btnNewTransfer').onclick = openTransfer;

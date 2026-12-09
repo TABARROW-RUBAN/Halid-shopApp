@@ -1,5 +1,45 @@
 # Journal des modifications
 
+## Version 12 — décembre 2026
+
+### Plus de lien à coller : un simple « nom d'équipe »
+
+Coller une adresse technique (`https://…firebasedatabase.app`) n'était pas
+acceptable : aucune application normale ne demande ça. Le champ a disparu.
+
+Il reste **un seul champ** : le **nom d'équipe** — un mot simple que le
+propriétaire choisit lui-même (« halid-shop », « bulongo-mutwanga »…).
+L'application construit elle-même l'adresse (`slugify` + `urlFromCode` dans
+`cloud.js`). Le même nom écrit sur deux appareils, même avec des majuscules,
+des accents ou des espaces différents, donne **exactement le même espace** :
+
+| Saisie | Espace obtenu |
+|---|---|
+| `halid-shop` | `halid-shop` |
+| `HALID SHOP` | `halid-shop` |
+| `École Sainte-Marie` | `ecole-sainte-marie` |
+
+### Administrateur = les deux boutiques
+
+Règle métier corrigée : **il n'existe pas d'administrateur « de Bulongo » ou
+« de Mutwanga »**. Un administrateur gère les deux boutiques ; seuls les
+**travailleurs** sont rattachés à une boutique.
+
+- Le choix du **rôle** est passé avant celui de la boutique.
+- Le champ « boutique » est **masqué** dès que le rôle est « Administrateur »,
+  remplacé par la mention « gère les deux boutiques ».
+- Un administrateur reçoit automatiquement toutes les permissions.
+
+### Tests
+
+| Suite | Résultat |
+|---|---|
+| Nom d'équipe (même nom → même espace, accents, casse) | **5/5** |
+| Appareil neuf → récupération → connexion | **28/28** |
+| Non-régression métier | **8/8** |
+
+---
+
 ## Version 11 — décembre 2026
 
 ### L'application ne dépend plus d'aucun serveur externe

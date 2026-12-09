@@ -290,17 +290,15 @@
 
         <div id="scSetup">
           <p class="sc-help">
-            Vos données seront partagées entre tous vos appareils,
-            automatiquement. Collez l'adresse de votre espace de stockage
-            gratuit (voir le guide), ou créez-en un en 2 minutes.
+            Choisissez un <b>nom d'équipe</b> — un simple mot que vous
+            retiendrez. Entrez <b>le même nom sur chaque appareil</b> : ils
+            partageront alors les mêmes données, automatiquement.
           </p>
-          <input type="url" class="form-control form-control-sm mb-2" id="scUrl"
-                 placeholder="https://votre-base.firebaseio.com" autocomplete="off" spellcheck="false">
+          <input type="text" class="form-control form-control-sm mb-2" id="scCode"
+                 placeholder="Ex : halid-shop" autocomplete="off"
+                 autocapitalize="none" spellcheck="false">
           <button class="btn-red w-100" id="scConnect">
-            <i class="fas fa-link me-1"></i>Connecter cet appareil
-          </button>
-          <button class="row-link" id="scGuide">
-            <i class="fas fa-circle-question"></i>Comment obtenir cette adresse ?
+            <i class="fas fa-people-group me-1"></i>Rejoindre mon équipe
           </button>
         </div>
 
@@ -350,19 +348,31 @@
     <label class="form-label small fw-bold">Nom complet</label><input class="form-control mb-2" id="newFullName" placeholder="Ex : Jean Mukendi" autocomplete="off">
     <label class="form-label small fw-bold">Identifiant de connexion</label><input class="form-control mb-2" id="newUsername" placeholder="Ex : jean" autocapitalize="none" autocomplete="off">
 
-    <!-- Boutique : obligatoire, détermine les rapports et la caisse vus -->
-    <label class="form-label small fw-bold">Boutique <span class="text-danger">*</span></label>
-    <select class="form-select mb-1" id="newShop">
-      <option value="bulongo">Shop Bulongo (maison mère)</option>
-      <option value="mutwanga">Shop Mutwanga (succursale)</option>
+    <!-- Rôle : un administrateur gère les DEUX boutiques ; un travailleur
+         est rattaché à une seule boutique. -->
+    <label class="form-label small fw-bold">Rôle</label>
+    <select class="form-select mb-2" id="newRole">
+      <option value="worker">Travailleur</option>
+      <option value="admin">Administrateur</option>
     </select>
-    <small class="text-muted d-block mb-2">Ses rapports et ses montants seront rattachés à cette boutique.</small>
+
+    <div id="shopField">
+      <label class="form-label small fw-bold">Boutique <span class="text-danger">*</span></label>
+      <select class="form-select mb-1" id="newShop">
+        <option value="bulongo">Shop Bulongo (maison mère)</option>
+        <option value="mutwanga">Shop Mutwanga (succursale)</option>
+      </select>
+      <small class="text-muted d-block mb-2">Ses rapports et ses montants seront rattachés à cette boutique.</small>
+    </div>
+
+    <div id="adminShopInfo" class="alert alert-light border small mb-2" style="display:none">
+      <i class="fas fa-store me-1 text-danger"></i>
+      L'administrateur gère <b>les deux boutiques</b> (Bulongo et Mutwanga).
+    </div>
 
     <label class="form-label small fw-bold" id="pwLabel">Mot de passe temporaire</label>
     <div class="input-group mb-2"><input class="form-control" id="newPassword" placeholder="Min. 6 caractères" autocomplete="off"><button class="btn btn-outline-secondary" type="button" id="genPwd" title="Générer"><i class="fas fa-wand-magic-sparkles"></i></button></div>
     <small class="text-muted d-block mb-2" id="pwHint">L'utilisateur devra le changer à sa première connexion.</small>
-    <label class="form-label small fw-bold">Rôle</label>
-    <select class="form-select mb-3" id="newRole"><option value="worker">Travailleur</option><option value="admin">Administrateur</option></select>
     <label class="form-label small fw-bold text-muted text-uppercase">Permissions</label>
     <div id="permList"></div>
     <button class="btn btn-sm btn-outline-danger w-100 mt-3" id="toggleBlock" style="display:none"></button>
