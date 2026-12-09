@@ -75,7 +75,23 @@
      modifier cette ligne et de publier une nouvelle version : tous les
      appareils basculent automatiquement à la mise à jour.
      ================================================================== */
-  const BUILT_IN_URL = 'https://halid-shop-halid-shop.firebaseio.com';
+  /* Base réelle du propriétaire, confirmée par le diagnostic de
+     l'application (lecture 200, écriture 200) :
+       nom du projet Firebase : halidi-shop-default-rtdb
+     Toutes les adresses ci-dessous pointent vers ce même projet ; si l'une
+     ne répond pas, l'application essaie la suivante. */
+  const BUILT_IN_URL = 'https://halidi-shop-default-rtdb.firebaseio.com';
+
+  /* Adresses de secours, essayées dans l'ordre si l'adresse active ne
+     répond pas. Cela évite qu'un simple changement d'adresse Firebase ne
+     rende l'application muette. */
+  const FALLBACK_URLS = [
+    'https://halidi-shop-default-rtdb.firebaseio.com',
+    'https://halidi-shop-default-rtdb.firebasedatabase.app',
+    'https://halidi-shop-default-rtdb.europe-west1.firebasedatabase.app',
+    'https://halidi-shop-default-rtdb.asia-southeast1.firebasedatabase.app',
+    'https://halidi-shop-default-rtdb.us-central1.firebasedatabase.app'
+  ];
 
   /**
    * Adresse active.
@@ -88,6 +104,40 @@
     const custom = cfg('url');
     if (custom) return custom;
     return BUILT_IN_URL || '';
+  }
+
+  /**
+   * Essaie les adresses connues et retient la première qui répond.
+   * Appelé automatiquement quand la synchronisation échoue pour cause
+   * d'adresse introuvable. Évite qu'un changement d'adresse Firebase (ou
+   * une ancienne adresse mémorisée sur un appareil) rende l'application
+   * muette pour toujours.
+   * @returns {Promise<{ok:boolean, url?:string}>}
+   */
+  async function recupererAdresse() {
+    const actuelle = normalizeUrl(getUrl());
+    const liste = [actuelle].concat(FALLBACK_URLS)
+      .filter((u, i, a) => u && a.indexOf(u) === i);
+
+    for (const candidate of liste) {
+      try {
+        const res = await fetch(candidate + '/.json', { method: 'GET', cache: 'no-store' });
+        if (!res.ok && res.status !== 200) continue;
+        /* Lecture ET écriture : une base en lecture seule ne sert à rien. */
+        const t = await fetch(candidate + '/halid/test.json', {
+          method: 'PUT', cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ test: true })
+        });
+        if (!t.ok) continue;
+        if (candidate !== actuelle) {
+          setUrl(candidate);
+          console.info('Adresse de synchronisation corrigée :', candidate);
+        }
+        return { ok: true, url: candidate };
+      } catch (e) { /* adresse suivante */ }
+    }
+    return { ok: false };
   }
 
   function setUrl(raw) {
@@ -734,6 +784,21 @@
       result.ok = true;
     } catch (e) {
       console.error('Synchronisation :', e);
+
+      /* Si l'échec vient d'une adresse introuvable, on essaie
+         automatiquement les autres adresses connues : une correction se
+         fait toute seule, sans que personne n'ait à s'en occuper. */
+      const message = String(e && e.message || '');
+      const adresseFautive = /BASE_INTROUVABLE|NETWORK|ERREUR_/.test(message);
+      if (adresseFautive && !opts.__retente) {
+        try {
+          const r = await recupererAdresse();
+          if (r.ok) {
+            return await syncNow(Object.assign({}, opts, { __retente: true, force: true }));
+          }
+        } catch (e2) { /* on garde l'erreur d'origine */ }
+      }
+
       result.error = explain(e);
     } finally {
       running = false;
@@ -904,7 +969,7 @@
 
   window.HalidCloud = {
     /* configuration */
-    getUrl, setUrl, normalizeUrl, clearUrl, isConfigured, connect, disconnect, testConnection,
+    getUrl, setUrl, normalizeUrl, clearUrl, recupererAdresse, isConfigured, connect, disconnect, testConnection,
     slugify, urlFromCode, setCode, getCode, needsSetup, markJoined, BUILT_IN_URL,
     status, lastSyncAt,
     /* actions */

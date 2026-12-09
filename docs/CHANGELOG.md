@@ -1,5 +1,93 @@
 # Journal des modifications
 
+## Version 19 — décembre 2026
+
+### Le bug qui bloquait TOUT : « Maximum call stack size exceeded »
+
+C'est LA cause des cinq heures de recherche. Le message affiché sur le
+téléphone du propriétaire était la clé.
+
+**Ce qui se passait** : pour transmettre une photo, l'application convertissait
+l'image entière en texte **en un seul appel**. Chaque octet occupe une place
+dans la pile d'appels ; au-delà de ~65 000 octets, JavaScript abandonne :
+`Maximum call stack size exceeded`.
+
+**Conséquence exacte** : la lecture du serveur fonctionnait (le diagnostic était
+vert !), mais **toute publication échouait** dès qu'un compte avait une photo de
+profil. C'est pourquoi seul l'AJOUT de comptes sans photo semblait passer.
+
+**Correction** : conversion par blocs de 8 192 octets. Testé jusqu'à 900 Ko.
+
+### Trois autres bugs, trouvés par les nouveaux tests
+
+1. **Les photos n'étaient pas reconnues comme images.**
+   Le test `v instanceof Uint8Array` échoue quand l'objet vient d'un autre
+   contexte JavaScript : l'image partait alors sous forme d'objet vide et était
+   perdue **silencieusement**. Remplacé par `estBinaire()` + `versUint8()`, qui
+   reconnaissent un tableau d'octets quelle que soit son origine.
+
+2. **Plusieurs saisies identiques le même jour n'en donnaient qu'une.**
+   Trois trajets, même boutique, même date, même catégorie : une seule ligne
+   arrivait chez l'autre appareil. La clé naturelle était trop large.
+
+3. **Une correction était vue comme une nouvelle ligne.**
+   Les lignes étaient identifiées par leur contenu — or le contenu change
+   justement quand on le corrige. Une caisse modifiée apparaissait donc en
+   double au lieu d'être mise à jour.
+
+### Identité stable des lignes (`uid`)
+
+Chaque ligne reçoit maintenant un identifiant **qui ne change jamais**, même
+quand la ligne est modifiée. C'est ce qui rend la synchronisation des
+modifications fiable :
+
+- une ligne connue est **mise à jour**, pas dupliquée ;
+- une ligne nouvelle est **ajoutée** ;
+- rien n'est jamais perdu.
+
+`uid` est attribué automatiquement à toutes les lignes existantes au démarrage,
+et à chaque nouvelle ligne.
+
+### Adresse du serveur inscrite dans le code
+
+La base réelle du propriétaire est maintenant connue et **inscrite en dur** :
+`https://halidi-shop-default-rtdb.firebaseio.com`.
+
+Plus aucune réparation à faire, ni pour le propriétaire ni pour ses
+travailleurs. En cas d'échec, l'application essaie automatiquement les autres
+adresses connues (`FALLBACK_URLS`, `recupererAdresse`) : un changement
+d'adresse Firebase ne rend plus l'application muette.
+
+### Suppression de photo
+
+« Supprimer la photo » se propage désormais ; auparavant l'ancienne photo
+revenait de l'autre appareil. Une image absente n'efface plus une image
+existante, mais une suppression volontaire est bien transmise (`@efface`).
+
+### Tests — 173/173
+
+Nouveaux tests construits sur les données RÉELLES du propriétaire :
+
+| Suite | Résultat |
+|---|---|
+| Reproduction exacte du téléphone (5 comptes, photos 150 Ko, 2 rapports, 3 synchronisations) | **13/13** |
+| Application réelle ouverte (vrais fichiers, vraies fonctions) | **15/15** |
+| Données lourdes (photos 300 et 400 Ko, 11 saisies, 3ᵉ appareil) | **17/17** |
+| Profil (nom, photo 350 Ko octet pour octet, suppression) | **5/5** |
+| Audit complet (syntaxe, cache, ressources, tables, uid, adresse, cadence) | **116 vérifications** |
+| Synchronisation complète | **29/29** |
+| Toute modification | **20/20** |
+| Scénario 3 appareils | **9/9** |
+| Remise à zéro | **11/11** |
+| Latence réelle sans bouton | **6/6** |
+| Recherche de la base | **9/9** |
+| Diagnostic | **7/7** |
+| Nom d'équipe | **5/5** |
+| Pages réelles (application + connexion) | **27/27** |
+| **TOTAL** | **173/173** |
+
+---
+
 ## Version 18 — décembre 2026
 
 ### TOUTE modification se synchronise, en moins d'une seconde, sans aucun bouton

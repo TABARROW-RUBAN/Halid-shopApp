@@ -261,6 +261,14 @@ function migrateSchema() {
     ['updated_at', 'TEXT'],
     ['deleted_at', 'TEXT']
   ]);
+  /* Identité STABLE de chaque ligne, commune à tous les appareils.
+     Sans elle, une ligne ne peut être reconnue que par son contenu — or le
+     contenu change justement quand on la corrige : la correction était alors
+     vue comme une nouvelle ligne (doublon) ou perdue.
+     `uid` ne change JAMAIS, même lorsque la ligne est modifiée. */
+  ['users', 'reports', 'transfers', 'cash_movements', 'shortages', 'notifications']
+    .forEach(t => ensureColumns(t, [['uid', 'TEXT']]));
+
   ensureColumns('reports', [
     ['shop', "TEXT DEFAULT 'bulongo'"],
     ['data_json', "TEXT DEFAULT '{}'"],
@@ -323,6 +331,9 @@ async function initDB() {
     db.run(SCHEMA_SQL);
     migrateSchema();
     await seedAdminSupreme();
+    /* Chaque ligne existante reçoit son identité stable (uid) : c'est elle
+       qui permet de reconnaître une ligne corrigée sur un autre appareil. */
+    try { eventEnsureSchema(); attribuerUids(); } catch (e) { console.warn('uid :', e && e.message); }
     await persistDB();
     return db;
   } catch (error) {
@@ -466,6 +477,7 @@ function dbRun(sql, params = []) {
     requete = avecHorodatage(sql);
   }
   db.run(requete, params);
+  if (info && info.action === 'insert') garantirUid(info.table);
   persistDB();
   if (info) notifyDataChanged(info.table, null, info.action);
   else notifyDataChanged();
@@ -478,6 +490,7 @@ async function dbRunAndSave(sql, params = []) {
     requete = avecHorodatage(sql);
   }
   db.run(requete, params);
+  if (info && info.action === 'insert') garantirUid(info.table);
   await persistDB();
   if (info) notifyDataChanged(info.table, null, info.action);
   else notifyDataChanged();
@@ -556,7 +569,7 @@ async function importDBFile(file) {
   if (bytes.length < 100) throw new Error('Fichier trop petit : ce n est pas une sauvegarde valide.');
 
   // Vérifie que c'est bien une base SQLite avant d'écraser quoi que ce soit.
-  const header = String.fromCharCode.apply(null, bytes.slice(0, 15));
+  const header = octetsEnAscii(bytes, 15);
   if (header !== 'SQLite format 3') {
     throw new Error('Ce fichier n est pas une sauvegarde Halid Shop (.sqlite).');
   }
@@ -660,11 +673,14 @@ function syncSignature(table, row) {
      identité stable, et leur fusion est traitée séparément (par date). */
   if (table === 'users') return 'users:' + j(row.username);
 
+  /* Si la ligne porte une identité stable, c'est ELLE qui définit
+     l'identité — et non le contenu. C'est indispensable : le contenu change
+     quand on corrige une ligne, alors que l'identité ne change jamais. */
+  if (row.uid) return table + '#' + j(row.uid);
+
+  /* Lignes anciennes (sans uid) : repli sur le contenu. */
   const cols = Object.keys(row)
     .filter(c => c !== 'id')
-    /* La date de création n'est pas une donnée métier : elle peut différer
-       d'un appareil à l'autre pour la MÊME ligne, et faire croire à tort à
-       une nouvelle ligne. Seul `updated_at` compte pour la fraîcheur. */
     .filter(c => c !== 'created_at')
     .filter(c => !(table === 'reports' && c === 'user_id'))
     .sort();
@@ -672,7 +688,131 @@ function syncSignature(table, row) {
   return table + ':' + cols.map(c => c + '=' + j(row[c])).join('|');
 }
 
+/* ------------------------------------------------------------------
+   CONVERSION BINAIRE <-> TEXTE (photos)
+
+   BUG CRITIQUE CORRIGÉ : la conversion se faisait en UN SEUL appel
+   `String.fromCharCode.apply(null, touteLImage)`. Chaque argument occupe
+   une place sur la pile d'appels ; au-delà de ~65 000 octets, JavaScript
+   lève « Maximum call stack size exceeded ». Toute photo de profil ou
+   photo de rapport rendait donc la synchronisation IMPOSSIBLE — la
+   lecture du serveur fonctionnait, mais la publication échouait
+   toujours. C'était exactement le symptôme constaté sur le téléphone.
+
+   On découpe maintenant en blocs de 8 192 octets, sans jamais dépasser
+   la pile, quel que soit la taille de l'image.
+   ------------------------------------------------------------------ */
+
+const BLOB_CHUNK = 8192;
+
+/* Limite au-delà de laquelle une image n'est pas transmise. 900 Ko couvre
+   largement une photo de profil ou de rapport compressée. */
+const BLOB_MAX_SYNC = 900000;
+
+/** Uint8Array -> chaîne base64, sans débordement de pile. */
+function blobToBase64(bytes) {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let binaire = '';
+  for (let i = 0; i < arr.length; i += BLOB_CHUNK) {
+    const bloc = arr.subarray(i, Math.min(i + BLOB_CHUNK, arr.length));
+    binaire += String.fromCharCode.apply(null, bloc);
+  }
+  return btoa(binaire);
+}
+
+/** Chaîne base64 -> Uint8Array. */
+function base64ToBlob(b64) {
+  const binaire = atob(b64);
+  const out = new Uint8Array(binaire.length);
+  for (let i = 0; i < binaire.length; i++) out[i] = binaire.charCodeAt(i);
+  return out;
+}
+
+/** Lit l'en-tête ASCII d'un fichier, sans risque de débordement. */
+function octetsEnAscii(bytes, longueur) {
+  let t = '';
+  const n = Math.min(longueur, bytes.length);
+  for (let i = 0; i < n; i++) t += String.fromCharCode(bytes[i]);
+  return t;
+}
+
+/* ------------------------------------------------------------------
+   IDENTITÉ STABLE DES LIGNES (`uid`)
+   ------------------------------------------------------------------ */
+
+/** Fabrique un identifiant unique, court et lisible. */
+function nouveauUid() {
+  try {
+    const a = new Uint8Array(8);
+    crypto.getRandomValues(a);
+    return 'L' + Array.from(a).map(x => x.toString(36).padStart(2, '0')).join('').slice(0, 14);
+  } catch (e) {
+    return 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+}
+
+/**
+ * Attribue un uid aux lignes qui n'en ont pas encore.
+ * Appelé au démarrage et après chaque fusion : toute ligne possède donc une
+ * identité, y compris celles créées par une ancienne version.
+ */
+function attribuerUids(force) {
+  eventEnsureSchema();
+  SYNC_TABLES.forEach(table => {
+    try {
+      if (!syncCols(table).includes('uid')) return;
+      db.run(`UPDATE ${table} SET uid = lower(hex(randomblob(8))) WHERE uid IS NULL OR uid = ''`);
+    } catch (e) { /* une table sans uid n'empêche rien */ }
+  });
+}
+
+/** Après un INSERT dans une table synchronisée : garantit un uid. */
+function garantirUid(table) {
+  try {
+    if (!SYNC_TABLES.includes(table)) return;
+    if (!syncCols(table).includes('uid')) return;
+    db.run(`UPDATE ${table} SET uid = lower(hex(randomblob(8))) WHERE uid IS NULL OR uid = ''`);
+  } catch (e) { /* sans conséquence */ }
+}
+
 /** Lit toutes les lignes d'une table sous forme d'objets simples. */
+/**
+ * Vrai si la valeur est un tableau d'octets (photo), quelle que soit son
+ * origine.
+ *
+ * BUG CORRIGÉ : on testait `v instanceof Uint8Array`. Ce test échoue quand
+ * l'objet vient d'un autre contexte JavaScript (canal de messages, trame
+ * différente, moteur différent) : la photo n'était alors pas reconnue comme
+ * image et partait vers le serveur sous forme d'objet vide — donc perdue,
+ * silencieusement. C'est ce qui faisait que les photos ne suivaient pas.
+ */
+function estBinaire(v) {
+  if (v === null || v === undefined) return false;
+  if (v instanceof Uint8Array) return true;
+  try {
+    if (typeof ArrayBuffer !== 'undefined' && v instanceof ArrayBuffer) return true;
+    if (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView && ArrayBuffer.isView(v)) return v.BYTES_PER_ELEMENT === 1;
+  } catch (e) { /* ignore */ }
+  /* Repli : un objet qui se présente comme un tableau d'octets. */
+  const tag = Object.prototype.toString.call(v);
+  if (tag === '[object Uint8Array]' || tag === '[object Uint8ClampedArray]' ||
+      tag === '[object Int8Array]' || tag === '[object ArrayBuffer]') return true;
+  return false;
+}
+
+/** Normalise en Uint8Array du contexte courant (indispensable pour sql.js). */
+function versUint8(v) {
+  if (v === null || v === undefined) return null;
+  if (v instanceof Uint8Array) return v;
+  try {
+    if (typeof ArrayBuffer !== 'undefined' && v instanceof ArrayBuffer) return new Uint8Array(v);
+    if (ArrayBuffer.isView && ArrayBuffer.isView(v)) {
+      return new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
+    }
+  } catch (e) { /* ignore */ }
+  return new Uint8Array(v);
+}
+
 function syncRows(table) {
   const res = db.exec(`SELECT * FROM ${table}`);
   if (!res.length) return [];
@@ -682,9 +822,20 @@ function syncRows(table) {
     cols.forEach((c, i) => {
       let v = vals[i];
       // Les photos (BLOB) ne peuvent pas aller dans un fichier JSON.
-      if (v instanceof Uint8Array) {
-        o[c] = '__BLOB__' + (v.length > 300000 ? '@trop-lourd' : '@' + btoa(String.fromCharCode.apply(null, v.slice(0, v.length))));
+      if (estBinaire(v)) {
+        v = versUint8(v);
+        /* Au-delà de la limite, on ne transmet pas l'image : mieux vaut
+           une synchronisation qui fonctionne qu'une image qui bloque
+           tout. */
+        o[c] = v.length > BLOB_MAX_SYNC
+          ? '__BLOB__@trop-lourd'
+          : '__BLOB__@' + blobToBase64(v);
         v = o[c];
+      } else if (v === null && (c === 'avatar' || c === 'image_blob')) {
+        /* Image volontairement supprimée : il faut le dire explicitement,
+           sinon on ne peut pas distinguer « supprimée » de « jamais
+           transmise », et la suppression ne se propagerait pas. */
+        o[c] = '__BLOB__@efface';
       }
       o[c] = v;
     });
@@ -779,10 +930,7 @@ function syncDecodeBlob(value) {
   const payload = value.slice(8);
   if (payload === '@trop-lourd') return null;
   if (payload[0] !== '@') return value;
-  const bin = atob(payload.slice(1));
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
+  return base64ToBlob(payload.slice(1));
 }
 
 /**
@@ -801,14 +949,28 @@ function syncDecodeBlob(value) {
  * Clés de rapprochement par table : la colonne qui identifie une ligne
  * « la même » d'un appareil à l'autre, indépendamment de son id SQLite.
  */
+/**
+ * Clé naturelle par table : ce qui identifie « la même ligne » d'un appareil
+ * à l'autre, indépendamment de son identifiant SQLite.
+ *
+ * RÈGLE ABSOLUE : la clé doit être UNIQUE. Une clé trop large fait perdre des
+ * données en réception, car plusieurs lignes distinctes sont prises pour une
+ * seule et successivement écrasées.
+ *
+ * C'est exactement ce qui se passait pour les sorties de caisse : trois
+ * trajets le même jour, dans la même catégorie, donnaient une seule ligne.
+ */
 const SYNC_ROW_KEY = {
-  /* Un rapport est identifié par sa boutique, son type et sa date : c'est ce
-     qui permet de reconnaître « le même rapport, mais corrigé ». */
+  /* Un rapport est identifiable par boutique + type + date (un seul par jour
+     et par type, c'est la règle de gestion de l'application). */
   reports: ['shop', 'type', 'report_date'],
-  transfers: ['shop_from', 'shop_to', 'transfer_date'],
-  cash_movements: ['shop', 'movement_date', 'category', 'direction'],
-  shortages: ['shop', 'shortage_date', 'kind', 'justification'],
-  notifications: ['title', 'created_at']
+  /* Les autres tables peuvent contenir plusieurs lignes le même jour : on
+     ajoute une colonne de contenu qui les distingue. Deux lignes ne sont
+     « la même » que si tous ces champs coïncident. */
+  transfers: ['shop_from', 'shop_to', 'transfer_date', 'unit_type', 'quantity'],
+  cash_movements: ['shop', 'movement_date', 'category', 'direction', 'amount', 'reason'],
+  shortages: ['shop', 'shortage_date', 'kind', 'justification', 'amount'],
+  notifications: ['title', 'created_at', 'content']
 };
 
 /** Colonnes utiles pour comparer deux versions d'une ligne. */
@@ -843,6 +1005,30 @@ function applyRemoteRow(table, local, remote) {
     if (!cols.includes(k)) return;
     if (k === 'updated_at' || k === 'created_at') return;
     if (remote[k] === undefined) return;
+
+    /* Les images : on ne remplace JAMAIS une photo existante par rien.
+       Une version distante sans photo (ou avec une photo trop lourde pour
+       être transmise) ne doit pas effacer une photo déjà en place. */
+    if (k === 'image_blob' || k === 'avatar') {
+      const brut = remote[k];
+      const actuelle = local[k];
+      const actuellePresente = actuelle !== null && actuelle !== undefined;
+
+      /* Suppression volontaire : l'appareil a transmis « @efface ».
+         On efface donc réellement. */
+      if (typeof brut === 'string' && brut.indexOf('@efface') !== -1) {
+        sets.push(k + ' = NULL');
+        return;
+      }
+
+      const entrante = syncDecodeBlob(brut);
+      const entranteVide = entrante === null || entrante === undefined ||
+        (typeof brut === 'string' && brut.indexOf('@trop-lourd') !== -1);
+      /* Photo absente ou trop lourde pour être transmise : on conserve la
+         photo déjà en place plutôt que de l'effacer. */
+      if (entranteVide && actuellePresente) return;
+    }
+
     sets.push(k + ' = ?');
     vals.push(syncDecodeBlob(remote[k]));
   });
@@ -867,6 +1053,13 @@ function applyRemoteRow(table, local, remote) {
  * @returns {Object|null}
  */
 function findLocalCandidates(table, remote) {
+  /* 1. Priorité absolue à l'identité stable. */
+  if (remote && remote.uid && syncCols(table).includes('uid')) {
+    const trouve = dbAll(`SELECT * FROM ${table} WHERE uid = ?`, [remote.uid]) || [];
+    if (trouve.length) return trouve;
+  }
+
+  /* 2. Repli sur la clé naturelle, pour les lignes créées avant l'uid. */
   const keys = SYNC_ROW_KEY[table];
   if (keys && keys.every(k => remote[k] !== undefined && remote[k] !== null)) {
     const where = keys.map(k => `${k} = ?`).join(' AND ');
@@ -907,6 +1100,8 @@ async function mergeSyncPack(pack, opts = {}) {
       if (k === 'id') return;                 // l'id local est attribué par SQLite
       if (!cols.includes(k)) return;          // colonne inconnue de cette version
       let v = syncDecodeBlob(row[k]);
+      /* Une photo doit être un Uint8Array du contexte courant pour sql.js. */
+      if (v !== null && v !== undefined && estBinaire(v)) v = versUint8(v);
       if (k === 'user_id' || k === 'created_by') v = localUserId(v);
       if (k === 'report_id' && v != null) v = reportMap[v] !== undefined ? reportMap[v] : null;
       pick[k] = v;
@@ -1071,6 +1266,10 @@ async function mergeSyncPack(pack, opts = {}) {
       if (table === 'reports' && row.id != null) reportMap[row.id] = newId;
     }
   }
+
+  /* Les lignes reçues d'un appareil ancien peuvent ne pas avoir d'uid :
+     on leur en attribue un, sinon elles resteraient non identifiables. */
+  try { attribuerUids(); } catch (e) { /* sans conséquence */ }
 
   /* Toute modification reçue doit se voir dans les données, et donc être
      persistée même si elle n'ajoute aucune ligne. */
