@@ -249,6 +249,13 @@
 
     // Tout est prêt : on retire l'écran de démarrage.
     if (window.HalidSplash) window.HalidSplash.ready();
+
+    /* Synchronisation entre appareils : démarre toute seule si cet appareil
+       a déjà été connecté. Silencieuse, en arrière-plan. */
+    refreshSyncCard();
+    if (window.HalidCloud) {
+      try { HalidCloud.startAuto(); } catch (e) { console.warn('Sync auto :', e); }
+    }
   }
 
   function fillShopSelects() {
@@ -1021,6 +1028,181 @@
     /* ---------- SYNCHRONISATION ENTRE APPAREILS ----------
        Envoi : télécharge un fichier .halidsync avec les nouveautés.
        Réception : fusionne un fichier reçu, sans rien effacer. */
+
+
+    /* ============================================================
+       SYNCHRONISATION AUTOMATIQUE (cloud.js)
+       ============================================================ */
+
+    function timeAgo(iso) {
+      if (!iso) return 'jamais';
+      const diff = Date.now() - new Date(iso).getTime();
+      if (isNaN(diff)) return 'jamais';
+      const min = Math.floor(diff / 60000);
+      if (min < 1) return 'à l’instant';
+      if (min < 60) return 'il y a ' + min + ' min';
+      const h = Math.floor(min / 60);
+      if (h < 24) return 'il y a ' + h + ' h';
+      const d = Math.floor(h / 24);
+      return 'il y a ' + d + ' jour' + (d > 1 ? 's' : '');
+    }
+
+    function refreshSyncCard() {
+      if (!window.HalidCloud || !$('scDot')) return;
+      const st = HalidCloud.status();
+      const dot = $('scDot'), title = $('scTitle'), sub = $('scSub');
+
+      $('scSetup').style.display = st.configured ? 'none' : 'block';
+      $('scReady').style.display = st.configured ? 'block' : 'none';
+      if (!st.configured) { $('scUrl').value = ''; }
+
+      if (!st.configured) {
+        dot.className = 'sc-dot';
+        title.textContent = 'Synchronisation';
+        sub.textContent = !st.online ? 'Hors ligne' : 'Non configurée';
+        return;
+      }
+
+      $('scLast').textContent = timeAgo(st.lastAt);
+
+      const last = st.last;
+      if (last && last.error) {
+        dot.className = 'sc-dot err';
+        title.textContent = 'Synchronisation en attente';
+        sub.textContent = last.error;
+      } else if (!st.online) {
+        dot.className = 'sc-dot';
+        title.textContent = 'Hors ligne';
+        sub.textContent = 'Les données seront envoyées au retour du réseau';
+      } else {
+        dot.className = 'sc-dot on';
+        title.textContent = 'Synchronisation active';
+        sub.textContent = last
+          ? (last.received > 0
+              ? last.received + ' élément(s) reçu(s)'
+              : 'Tout est à jour')
+          : 'En attente de la première synchronisation';
+      }
+
+      if (last && typeof last.deviceCount === 'number') {
+        $('scDevices').textContent = last.deviceCount || 1;
+      }
+    }
+
+    /* cloud.js prévient ici quand une synchronisation se termine. */
+    window.HalidCloud_onSync = function (result) {
+      refreshSyncCard();
+      if (result && result.received > 0) {
+        // Une autre machine a déposé des données : on rafraîchit l'affichage.
+        const page = document.querySelector('.page.active');
+        const id = page ? page.id.replace('section-', '') : '';
+        if (['dashboard', 'reports', 'finance', 'shortages', 'notifications', 'users'].includes(id)) {
+          show(id);
+        }
+        if (typeof result.received === 'number') {
+          toast(result.received + ' nouvelle(s) donnée(s) synchronisée(s).');
+        }
+      }
+    };
+
+    $('scConnect').onclick = async () => {
+      const raw = $('scUrl').value.trim();
+      if (!raw) { toast('Collez d’abord l’adresse de votre espace.', 'error'); return; }
+      const btn = $('scConnect');
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Connexion…';
+      try {
+        const res = await HalidCloud.connect(raw);
+        if (!res.ok) {
+          alert('Connexion impossible\n\n' + res.error +
+            '\n\nVérifiez que l’adresse est complète (elle commence par https://) ' +
+            'et que les règles de la base autorisent la lecture et l’écriture.');
+          return;
+        }
+        const n = (res.sync && res.sync.received) || 0;
+        alert('Cet appareil est connecté ✔\n\n' +
+          (res.test.deviceCount > 0
+            ? res.test.deviceCount + ' appareil(s) utilisent déjà cet espace.'
+            : 'Vous êtes le premier appareil sur cet espace.') +
+          (n > 0 ? '\n\n' + n + ' élément(s) récupéré(s) tout de suite.' : '') +
+          '\n\nLes prochaines synchronisations se feront toutes seules.');
+        refreshSyncCard();
+        if (n > 0) location.reload();
+      } catch (e) {
+        console.error(e);
+        alert('Connexion impossible\n\n' + HalidCloud.explain(e));
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fas fa-link me-1"></i>Connecter cet appareil';
+      }
+    };
+
+    $('scSyncNow').onclick = async () => {
+      const btn = $('scSyncNow');
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Synchronisation…';
+      try {
+        const res = await HalidCloud.syncNow({ force: true, silent: true });
+        refreshSyncCard();
+        if (res.error) { alert('Synchronisation impossible\n\n' + res.error); return; }
+        if (res.received > 0) {
+          toast(res.received + ' nouvelle(s) donnée(s) récupérée(s).');
+          setTimeout(() => location.reload(), 900);
+        } else if (res.sent > 0) {
+          toast(res.sent + ' élément(s) envoyé(s). Les autres appareils les recevront.');
+        } else {
+          toast('Tout est déjà à jour.');
+        }
+      } catch (e) {
+        alert('Synchronisation impossible\n\n' + (e.message || e));
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fas fa-rotate me-1"></i>Synchroniser maintenant';
+      }
+    };
+
+    $('scRefresh').onclick = async () => {
+      if (!HalidCloud.isConfigured()) { $('scUrl').focus(); return; }
+      $('scRefresh').classList.add('spin');
+      try {
+        const res = await HalidCloud.syncNow({ force: true, silent: true });
+        refreshSyncCard();
+        if (res.error) toast(res.error, 'error');
+        else if (res.received > 0) {
+          toast(res.received + ' nouvelle(s) donnée(s).');
+          setTimeout(() => location.reload(), 900);
+        } else toast('Tout est à jour.');
+      } catch (e) {
+        toast(String(e.message || e), 'error');
+      } finally {
+        $('scRefresh').classList.remove('spin');
+      }
+    };
+
+    $('scDisconnect').onclick = () => {
+      if (!confirm('Déconnecter cet appareil de la synchronisation ?\n\nLes données restent sur l’appareil, mais il ne partagera plus rien. Les autres appareils ne sont pas touchés.')) return;
+      HalidCloud.disconnect();
+      refreshSyncCard();
+      toast('Appareil déconnecté.');
+    };
+
+    $('scGuide').onclick = () => {
+      alert(
+        'COMMENT OBTENIR VOTRE ESPACE GRATUIT\n\n' +
+        '1. Allez sur console.firebase.google.com et connectez-vous avec un compte Google.\n\n' +
+        '2. « Créer un projet », donnez-lui un nom, puis continuez.\n\n' +
+        '3. Dans le menu de gauche : « Realtime Database » → « Créer une base de données ». ' +
+        'Choisissez l’emplacement le plus proche, puis le mode « Test ».\n\n' +
+        '4. Onglet « Règles » : mettez exactement ceci :\n' +
+        '{ "rules": { ".read": true, ".write": true } }\n' +
+        'puis « Publier ».\n\n' +
+        '5. En haut de la base, copiez l’adresse qui commence par https:// ' +
+        '(elle finit par .firebasedatabase.app ou .firebaseio.com).\n\n' +
+        '6. Collez cette adresse ici sur CHAQUE appareil, et appuyez sur « Connecter ».\n\n' +
+        'C’est gratuit et sans carte bancaire. Le guide détaillé est dans le fichier ' +
+        'docs/GUIDE-SYNCHRONISATION.md du projet.'
+      );
+    };
 
     $('rowSyncSend').onclick = async () => {
       try {

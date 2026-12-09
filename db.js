@@ -459,8 +459,11 @@ function syncCols(table) {
 /** Identifiant stable de l'appareil, conservé dans la table config. */
 function syncDeviceId() {
   syncEnsureSchema();
-  let id = dbGet("SELECT value FROM config WHERE key = 'device_id'");
-  if (!id) {
+  // dbGet renvoie une LIGNE ({value: '...'}), pas la valeur : il faut l'extraire,
+  // sinon l'identifiant transmis devient « [object Object] ».
+  const row = dbGet("SELECT value FROM config WHERE key = 'device_id'");
+  let id = row ? row.value : null;
+  if (!id || typeof id !== 'string') {
     const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
     const stamp = new Date().toISOString().slice(0, 10);
     id = 'APP-' + stamp.replace(/-/g, '') + '-' + rand;
@@ -609,14 +612,14 @@ function syncDecodeBlob(value) {
  * Rien n'est jamais supprimé : on ajoute seulement ce qui manque.
  * @param {File} file
  */
-async function importSyncFile(file) {
-  if (!file) throw new Error('Aucun fichier sélectionné.');
-
-  const text = await file.text();
-  let pack;
-  try { pack = JSON.parse(text); }
-  catch (e) { throw new Error('Ce fichier n est pas un fichier de synchronisation Halid Shop.'); }
-
+/**
+ * Fusionne un paquet de synchronisation déjà analysé.
+ * Utilisé à la fois par l'import manuel (fichier) et par la synchronisation
+ * automatique (serveur). C'est ICI que se trouve toute la logique de fusion.
+ * @param {Object} pack  objet {format, device, tables:{...}}
+ * @param {Object} [opts] {silent:true} pour ne pas créer de notification
+ */
+async function mergeSyncPack(pack, opts = {}) {
   if (!pack || pack.format !== 'halid-sync' || !pack.tables) {
     throw new Error('Ce fichier n est pas un fichier de synchronisation Halid Shop.');
   }
@@ -704,7 +707,7 @@ async function importSyncFile(file) {
 
   // Notifie la fusion pour que l'activité reste traçable.
   const totalAdded = Object.values(added).reduce((a, b) => a + b, 0);
-  if (totalAdded > 0) {
+  if (totalAdded > 0 && !opts.silent) {
     try {
       db.run(`INSERT INTO notifications (title, content, type, target_role, shop)
               VALUES (?, ?, 'info', 'admin_supreme', NULL)`,
@@ -724,6 +727,18 @@ async function importSyncFile(file) {
     exportedAt: pack.exported_at || '',
     stats: countStats()
   };
+}
+
+/** Import manuel depuis un fichier .halidsync choisi par l'utilisateur. */
+async function importSyncFile(file) {
+  if (!file) throw new Error('Aucun fichier sélectionné.');
+
+  const text = await file.text();
+  let pack;
+  try { pack = JSON.parse(text); }
+  catch (e) { throw new Error('Ce fichier n est pas un fichier de synchronisation Halid Shop.'); }
+
+  return mergeSyncPack(pack);
 }
 
 /** Petites statistiques, pour rassurer l'utilisateur après un import. */
@@ -1061,7 +1076,8 @@ window.HalidDB = {
   SHOPS, SHOP_IDS, shopLabel, todayISO,
   /* Notifications */
   notify, notificationsFor, markNotificationRead,
-  exportSyncFile, importSyncFile, buildSyncPack, syncDeviceId,
+  exportSyncFile, importSyncFile, mergeSyncPack, buildSyncPack, syncDeviceId,
+  markSyncExported, syncRows, syncCols,
   /* Transferts */
   createTransfer, transfersSummary,
   /* Caisse */

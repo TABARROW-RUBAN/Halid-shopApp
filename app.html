@@ -275,13 +275,59 @@
       <button class="row-i" id="rowPwd"><i class="fas fa-key"></i>Mot de passe<i class="fas fa-chevron-right chev"></i></button>
       <button class="row-i" id="rowRemove"><i class="far fa-trash-can"></i>Supprimer la photo<i class="fas fa-chevron-right chev"></i></button>
       <button class="row-i" id="rowInstall" style="display:none"><i class="fas fa-mobile-screen-button"></i>Installer l'application<i class="fas fa-chevron-right chev"></i></button>
-      <div class="row-hint" id="syncHint">
-        <i class="fas fa-circle-info"></i>
-        Les données restent sur chaque appareil. Ces deux boutons les font
-        circuler : <b>aucune donnée n'est effacée</b>, les nouveautés s'ajoutent.
+      <!-- ===== Synchronisation automatique entre appareils ===== -->
+      <div class="sync-card" id="syncCard">
+        <div class="sc-head">
+          <span class="sc-dot" id="scDot"></span>
+          <div>
+            <div class="sc-title" id="scTitle">Synchronisation</div>
+            <div class="sc-sub" id="scSub">Non configurée</div>
+          </div>
+          <button class="sc-refresh" id="scRefresh" aria-label="Synchroniser maintenant">
+            <i class="fas fa-rotate"></i>
+          </button>
+        </div>
+
+        <div id="scSetup">
+          <p class="sc-help">
+            Vos données seront partagées entre tous vos appareils,
+            automatiquement. Collez l'adresse de votre espace de stockage
+            gratuit (voir le guide), ou créez-en un en 2 minutes.
+          </p>
+          <input type="url" class="form-control form-control-sm mb-2" id="scUrl"
+                 placeholder="https://votre-base.firebaseio.com" autocomplete="off" spellcheck="false">
+          <button class="btn-red w-100" id="scConnect">
+            <i class="fas fa-link me-1"></i>Connecter cet appareil
+          </button>
+          <button class="row-link" id="scGuide">
+            <i class="fas fa-circle-question"></i>Comment obtenir cette adresse ?
+          </button>
+        </div>
+
+        <div id="scReady" style="display:none">
+          <div class="sc-info">
+            <span>Appareils connectés</span><b id="scDevices">–</b>
+          </div>
+          <div class="sc-info">
+            <span>Dernière synchronisation</span><b id="scLast">jamais</b>
+          </div>
+          <button class="btn-outline-red w-100 mt-2" id="scSyncNow">
+            <i class="fas fa-rotate me-1"></i>Synchroniser maintenant
+          </button>
+          <button class="row-link" id="scDisconnect">
+            <i class="fas fa-plug-circle-xmark"></i>Déconnecter cet appareil
+          </button>
+        </div>
       </div>
-      <button class="row-i" id="rowSyncSend"><i class="fas fa-paper-plane"></i>Envoyer mes données à l'autre appareil<i class="fas fa-chevron-right chev"></i></button>
-      <button class="row-i" id="rowSyncReceive"><i class="fas fa-inbox"></i>Recevoir les données de l'autre appareil<i class="fas fa-chevron-right chev"></i></button>
+
+      <div class="row-hint">
+        <i class="fas fa-circle-info"></i>
+        Sans synchronisation, les données restent sur l'appareil. Les deux
+        boutons ci-dessous restent disponibles si besoin : ils
+        <b>ajoutent</b> les nouveautés, ils n'effacent jamais rien.
+      </div>
+      <button class="row-i" id="rowSyncSend"><i class="fas fa-paper-plane"></i>Envoyer par fichier<i class="fas fa-chevron-right chev"></i></button>
+      <button class="row-i" id="rowSyncReceive"><i class="fas fa-inbox"></i>Recevoir par fichier<i class="fas fa-chevron-right chev"></i></button>
       <input type="file" id="syncFile" accept=".halidsync,application/json" hidden>
       <button class="row-i" id="rowExport"><i class="fas fa-download"></i>Sauvegarde complète (.sqlite)<i class="fas fa-chevron-right chev"></i></button>
       <button class="row-i" id="rowImport"><i class="fas fa-upload"></i>Restaurer une sauvegarde<i class="fas fa-chevron-right chev"></i></button>
@@ -475,6 +521,7 @@
 <script src="splash.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
 <script src="db.js"></script>
+<script src="cloud.js"></script>
 <script src="report-wizard.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="pdf.js"></script>
