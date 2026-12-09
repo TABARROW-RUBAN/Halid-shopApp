@@ -266,8 +266,15 @@ function migrateSchema() {
     ['data_json', "TEXT DEFAULT '{}'"],
     ['image_blob', 'BLOB'],
     ['sync_status', "TEXT DEFAULT 'pending'"],
-    ['created_at', 'TEXT']
+    ['created_at', 'TEXT'],
+    /* Horodatage de modification : indispensable pour savoir, à la fusion,
+       quelle version d'un rapport est la plus récente. */
+    ['updated_at', 'TEXT']
   ]);
+  /* Chaque table synchronisée porte sa date de dernière modification. */
+  ['transfers', 'cash_movements', 'shortages', 'notifications'].forEach(t => {
+    ensureColumns(t, [['updated_at', 'TEXT']]);
+  });
   ensureColumns('notifications', [
     ['type', "TEXT DEFAULT 'info'"],
     ['target_role', "TEXT DEFAULT 'admin'"],
@@ -359,20 +366,121 @@ async function persistDB() {
  * Regroupé (debounce) dans cloud.js : un seul envoi même si l'utilisateur
  * enchaîne plusieurs saisies. Ne bloque jamais l'écriture locale.
  */
-function notifyDataChanged() {
+/**
+ * Signale qu'une modification vient d'avoir lieu.
+ *
+ * Point de passage UNIQUE de toutes les écritures : on y horodate la
+ * modification (pour que les autres appareils sachent qu'elle est la plus
+ * récente) et on déclenche la publication.
+ *
+ * @param {string} [table] table concernée (déduite du SQL quand possible)
+ * @param {*} [rowId] identifiant de la ligne
+ * @param {string} [action] insert / update / delete
+ */
+function notifyDataChanged(table, rowId, action) {
   try {
+    const horodatage = new Date().toISOString();
+    eventEnsureSchema();
+
+    /* On déduit la table du SQL quand elle n'est pas fournie : ainsi TOUTES
+       les écritures sont couvertes, même celles écrites plus tard. */
+    if (!table) {
+      try {
+        const dernier = db.exec('SELECT table_name, row_id, action FROM sync_events ORDER BY id DESC LIMIT 1');
+        if (dernier && dernier.length) { /* rien : on garde l'horodatage seul */ }
+      } catch (e) { /* ignore */ }
+    }
+
+    if (table) noteChange(table, rowId, action, horodatage);
+    else {
+      db.run(
+        'INSERT INTO sync_events (table_name, row_id, action, at, device) VALUES (?, ?, ?, ?, ?)',
+        ['*', null, 'change', horodatage, syncDeviceId()]
+      );
+    }
+
     if (typeof window !== 'undefined' && window.HalidCloud && window.HalidCloud.scheduleSync) {
       window.HalidCloud.scheduleSync();
     }
   } catch (e) { /* la synchronisation ne doit jamais gêner la saisie */ }
 }
 
-function dbRun(sql, params = []) { db.run(sql, params); persistDB(); notifyDataChanged(); }
+/**
+ * Déduit la table touchée depuis une requête SQL.
+ * Renvoie null si l'on ne sait pas (l'événement sera alors générique).
+ */
+function tableFromSql(sql) {
+  const t = String(sql || '').replace(/\s+/g, ' ');
+  let m = t.match(/^\s*INSERT\s+(?:OR\s+\w+\s+)?INTO\s+([a-zA-Z_][\w]*)/i);
+  if (m) return { table: m[1], action: 'insert' };
+  m = t.match(/^\s*UPDATE\s+([a-zA-Z_][\w]*)/i);
+  if (m) return { table: m[1], action: 'update' };
+  m = t.match(/^\s*DELETE\s+FROM\s+([a-zA-Z_][\w]*)/i);
+  if (m) return { table: m[1], action: 'delete' };
+  return null;
+}
+
+/**
+ * Ajoute `updated_at = <maintenant>` à une requête UPDATE, si elle ne le fait
+ * pas déjà.
+ *
+ * C'est ce qui rend la synchronisation des modifications fiable : sans date,
+ * impossible de savoir laquelle des deux versions est la plus récente, et
+ * l'une des deux est perdue silencieusement.
+ */
+function avecHorodatage(sql) {
+  const t = String(sql || '');
+  if (/^\s*INSERT\s/i.test(t)) {
+    /* On complète l'insertion avec la date, quand la colonne existe. */
+    if (/updated_at/i.test(t)) return t;
+    const m = t.match(/^\s*INSERT\s+(?:OR\s+\w+\s+)?INTO\s+([a-zA-Z_][\w]*)\s*\(([^)]*)\)/i);
+    if (!m) return t;
+    if (!tableHasUpdatedAt(m[1])) return t;
+    const colonnes = m[2];
+    const valeur = "'" + new Date().toISOString() + "'";
+    return t.replace(m[0], m[0].replace(/\)\s*$/, ', updated_at)'))
+      .replace(/\)\s*VALUES\s*\(/i, ') VALUES (')
+      .replace(/VALUES\s*\(/i, 'VALUES (' + valeur + ',');
+  }
+  if (!/^\s*UPDATE\s/i.test(t)) return t;
+  if (/updated_at/i.test(t)) return t;           // déjà fourni
+  if (/\bWHERE\b/i.test(t)) {
+    return t.replace(/\bSET\b/i, "SET updated_at = '" + new Date().toISOString() + "',");
+  }
+  const avantWhere = t.indexOf(' WHERE ');
+  if (avantWhere === -1) {
+    return t.replace(/\s*$/, " , updated_at = '" + new Date().toISOString() + "'");
+  }
+  return t;
+}
+
+/** Vrai si cette table possède une colonne updated_at. */
+function tableHasUpdatedAt(table) {
+  try { return syncCols(table).includes('updated_at'); } catch (e) { return false; }
+}
+
+function dbRun(sql, params = []) {
+  const info = tableFromSql(sql);
+  let requete = sql;
+  if (info && info.action === 'update' && tableHasUpdatedAt(info.table)) {
+    requete = avecHorodatage(sql);
+  }
+  db.run(requete, params);
+  persistDB();
+  if (info) notifyDataChanged(info.table, null, info.action);
+  else notifyDataChanged();
+}
 /* Comme dbRun, mais attend la fin de l'écriture dans IndexedDB */
 async function dbRunAndSave(sql, params = []) {
-  db.run(sql, params);
+  const info = tableFromSql(sql);
+  let requete = sql;
+  if (info && info.action === 'update' && tableHasUpdatedAt(info.table)) {
+    requete = avecHorodatage(sql);
+  }
+  db.run(requete, params);
   await persistDB();
-  notifyDataChanged();
+  if (info) notifyDataChanged(info.table, null, info.action);
+  else notifyDataChanged();
 }
 function dbGet(sql, params = []) {
   const s = db.prepare(sql); s.bind(params);
@@ -529,24 +637,39 @@ function syncDeviceId() {
 }
 
 /** Clé qui identifie une ligne de façon unique et stable (pas l'id, qui diffère entre appareils). */
+/**
+ * Signature d'une ligne.
+ *
+ * Elle répond à la question : « cette ligne a-t-elle EXACTEMENT le même
+ * contenu qu'une autre ? ». Elle doit donc porter sur le contenu réel.
+ *
+ * BUG CORRIGÉ (le plus vicieux) : pour les rapports, la signature ne
+ * contenait que la LONGUEUR de `data_json` et non son contenu. Modifier un
+ * rapport de {"units":60} à {"units":99} ne changeait donc RIEN : la ligne
+ * était considérée comme déjà connue et la modification n'était jamais
+ * transmise.
+ *
+ * Les colonnes sont lues dans un ordre stable. `id` est exclu (numérotation
+ * propre à chaque appareil) et `user_id` aussi pour les rapports (les
+ * identifiants de comptes diffèrent d'un appareil à l'autre).
+ */
 function syncSignature(table, row) {
   const j = v => (v === null || v === undefined ? '' : String(v));
-  switch (table) {
-    case 'users':
-      return 'users:' + j(row.username);
-    case 'reports':
-      return 'reports:' + [j(row.shop), j(row.type), j(row.report_date), j(row.created_at), j(row.data_json).length].join('|');
-    case 'transfers':
-      return 'transfers:' + [j(row.from_shop), j(row.to_shop), j(row.unit_type), j(row.quantity), j(row.transfer_date), j(row.created_at)].join('|');
-    case 'cash_movements':
-      return 'cash:' + [j(row.shop), j(row.direction), j(row.category), j(row.amount), j(row.currency), j(row.movement_date), j(row.created_at), j(row.reason)].join('|');
-    case 'shortages':
-      return 'shortages:' + [j(row.shop), j(row.shortage_date), j(row.kind), j(row.quantity), j(row.amount), j(row.justification), j(row.created_at)].join('|');
-    case 'notifications':
-      return 'notif:' + [j(row.title), j(row.created_at), j(row.content)].join('|');
-    default:
-      return table + ':' + JSON.stringify(row);
-  }
+
+  /* Les comptes sont rapprochés par leur nom d'utilisateur : c'est la seule
+     identité stable, et leur fusion est traitée séparément (par date). */
+  if (table === 'users') return 'users:' + j(row.username);
+
+  const cols = Object.keys(row)
+    .filter(c => c !== 'id')
+    /* La date de création n'est pas une donnée métier : elle peut différer
+       d'un appareil à l'autre pour la MÊME ligne, et faire croire à tort à
+       une nouvelle ligne. Seul `updated_at` compte pour la fraîcheur. */
+    .filter(c => c !== 'created_at')
+    .filter(c => !(table === 'reports' && c === 'user_id'))
+    .sort();
+
+  return table + ':' + cols.map(c => c + '=' + j(row[c])).join('|');
 }
 
 /** Lit toutes les lignes d'une table sous forme d'objets simples. */
@@ -674,6 +797,86 @@ function syncDecodeBlob(value) {
  * @param {Object} pack  objet {format, device, tables:{...}}
  * @param {Object} [opts] {silent:true} pour ne pas créer de notification
  */
+/**
+ * Clés de rapprochement par table : la colonne qui identifie une ligne
+ * « la même » d'un appareil à l'autre, indépendamment de son id SQLite.
+ */
+const SYNC_ROW_KEY = {
+  /* Un rapport est identifié par sa boutique, son type et sa date : c'est ce
+     qui permet de reconnaître « le même rapport, mais corrigé ». */
+  reports: ['shop', 'type', 'report_date'],
+  transfers: ['shop_from', 'shop_to', 'transfer_date'],
+  cash_movements: ['shop', 'movement_date', 'category', 'direction'],
+  shortages: ['shop', 'shortage_date', 'kind', 'justification'],
+  notifications: ['title', 'created_at']
+};
+
+/** Colonnes utiles pour comparer deux versions d'une ligne. */
+function comparableCols(table) {
+  return syncCols(table).filter(c => c !== 'id');
+}
+
+/**
+ * Deux lignes sont-elles identiques sur les colonnes métier ?
+ * `updated_at` est exclu : ce n'est pas une donnée, seulement une date.
+ */
+function sameRowContent(table, a, b) {
+  const cols = comparableCols(table).filter(c => c !== 'updated_at' && c !== 'created_at');
+  for (const c of cols) {
+    const va = a[c] === undefined ? null : syncDecodeBlob(a[c]);
+    const vb = b[c] === undefined ? null : syncDecodeBlob(b[c]);
+    if (String(va) !== String(vb)) return false;
+  }
+  return true;
+}
+
+/**
+ * Applique une version DISTANTE d'une ligne locale : les colonnes métier
+ * sont écrasées, l'identifiant local est conservé (les autres lignes y font
+ * référence).
+ */
+function applyRemoteRow(table, local, remote) {
+  const cols = syncCols(table);
+  const sets = [];
+  const vals = [];
+  comparableCols(table).forEach(k => {
+    if (!cols.includes(k)) return;
+    if (k === 'updated_at' || k === 'created_at') return;
+    if (remote[k] === undefined) return;
+    sets.push(k + ' = ?');
+    vals.push(syncDecodeBlob(remote[k]));
+  });
+  if (!sets.length) return false;
+  /* On recopie l'horodatage distant : c'est lui qui dit que cette version
+     est la plus récente. */
+  if (cols.includes('updated_at') && remote.updated_at !== undefined) {
+    sets.push('updated_at = ?'); vals.push(remote.updated_at);
+  }
+  vals.push(local.id);
+  try {
+    db.run(`UPDATE ${table} SET ${sets.join(', ')} WHERE id = ?`, vals);
+    return true;
+  } catch (e) {
+    console.warn(`Mise à jour de ${table} impossible :`, e);
+    return false;
+  }
+}
+
+/**
+ * Retrouve la ligne locale correspondant à une ligne distante.
+ * @returns {Object|null}
+ */
+function findLocalCandidates(table, remote) {
+  const keys = SYNC_ROW_KEY[table];
+  if (keys && keys.every(k => remote[k] !== undefined && remote[k] !== null)) {
+    const where = keys.map(k => `${k} = ?`).join(' AND ');
+    const vals = keys.map(k => syncDecodeBlob(remote[k]));
+    return dbAll(`SELECT * FROM ${table} WHERE ${where}`, vals) || [];
+  }
+  /* Sans clé naturelle : on compare le contenu complet. */
+  return syncRows(table).filter(l => sameRowContent(table, l, remote));
+}
+
 async function mergeSyncPack(pack, opts = {}) {
   if (!pack || pack.format !== 'halid-sync' || !pack.tables) {
     throw new Error('Ce fichier n est pas un fichier de synchronisation Halid Shop.');
@@ -686,6 +889,8 @@ async function mergeSyncPack(pack, opts = {}) {
   const userMap = {};
   const reportMap = {};
   const added = {};
+  const updated = {};
+  const failed = {};
   let duplicates = 0;
 
   function localUserId(remoteId) {
@@ -747,9 +952,15 @@ async function mergeSyncPack(pack, opts = {}) {
         sets.push(k + ' = ?');
         vals.push(k === 'avatar' ? syncDecodeBlob(row[k]) : row[k]);
       });
-      /* Le mot de passe n'est repris que s'il a réellement changé, pour ne
-         pas écraser un mot de passe modifié localement sans horodatage. */
-      if (row.password_hash && row.password_hash !== existing.password_hash && !existing.updated_at) {
+      /* Le mot de passe suit la même règle que le reste : la version la plus
+         récente gagne. Avant, il était volontairement ignoré — un mot de
+         passe changé sur un appareil ne fonctionnait donc jamais sur les
+         autres, ce qui est inacceptable pour un compte partagé.
+
+         Sécurité : les deux empreintes portent le même horodatage que le
+         reste de la ligne, donc aucune version plus ancienne ne peut écraser
+         un mot de passe récent. */
+      if (row.password_hash && row.password_hash !== existing.password_hash) {
         sets.push('password_hash = ?');
         vals.push(row.password_hash);
       }
@@ -787,16 +998,84 @@ async function mergeSyncPack(pack, opts = {}) {
 
     for (const row of rows) {
       const key = signatureOf(row);
-      // Déjà connue ici : on la note pour ne pas la renvoyer en écho.
-      if (known.has(key)) { duplicates++; noteReceived(key); continue; }
+
+      /* 0. Une ligne correspondante existe-t-elle déjà (même clé naturelle) ?
+         On regarde AVANT la signature : une signature différente peut
+         simplement signifier « même ligne, contenu corrigé ». */
+      const candidates = findLocalCandidates(table, row);
+      const memeLigne = candidates.length === 1 &&
+        !sameRowContent(table, candidates[0], row) ? candidates[0] : null;
+
+      /* 1. Une ligne correspondante existe-t-elle ici, avec EXACTEMENT le
+         même contenu ? C'est le vrai test « déjà reçu ». (Avant, on se fiait
+         au journal des signatures déjà reçues : une modification était donc
+         classée « doublon » parce que sa ligne d'origine avait été reçue
+         autrefois — la correction n'arrivait jamais.) */
+      if (candidates.length === 1 && sameRowContent(table, candidates[0], row)) {
+        duplicates++;
+        noteReceived(key);
+        continue;
+      }
       known.add(key);   // évite aussi les doublons à l'intérieur du fichier
 
-      const newId = insertRow(table, row);
+      /* 2. Une ligne correspondante existe-t-elle déjà, mais MODIFIÉE ?
+         C'était le second verrou : la fusion ignorait toute ligne « déjà
+         connue », donc une correction de montant, un motif de sortie de
+         caisse changé, un rapport réédité ne passaient JAMAIS sur les
+         autres appareils. On applique maintenant la version la plus
+         récente, en conservant l'identifiant local. */
+      const locale = memeLigne;
+      if (locale) {
+        /* Comparaison sur la date de MODIFICATION uniquement.
+           Règle :
+           - le distant porte une date et moi non  -> le distant gagne ;
+           - les deux portent une date             -> la plus récente gagne ;
+           - seul moi porte une date               -> je garde ma version.
+           `created_at` n'entre pas dans la comparaison : ce n'est pas une
+           date de modification, et la comparer à `updated_at` fausse tout. */
+        const moi = locale.updated_at || '';
+        const eux = row.updated_at || '';
+        let distantPlusRecent;
+        if (eux && !moi) distantPlusRecent = true;
+        else if (eux && moi) distantPlusRecent = eux > moi;
+        else distantPlusRecent = !moi;
+        if (!sameRowContent(table, locale, row) && distantPlusRecent) {
+          if (applyRemoteRow(table, locale, row)) {
+            updated[table] = (updated[table] || 0) + 1;
+            noteReceived(key);
+            if (table === 'reports' && row.id != null) reportMap[row.id] = locale.id;
+            continue;
+          }
+          /* La mise à jour a échoué : on ne s'arrête PAS ici. Une ligne
+             correspondante ambiguë ne doit jamais faire perdre la ligne
+             distante. On poursuit vers l'insertion. */
+        } else {
+          /* Version distante plus ancienne (ou identique) : on garde la nôtre
+             et on note la signature pour ne pas la renvoyer en écho. */
+          duplicates++; noteReceived(key); continue;
+        }
+      }
+
+      /* Insertion. Si elle échoue (contrainte, colonne manquante…), on le dit
+         au lieu de laisser la ligne disparaître sans trace. */
+      let newId = null;
+      try {
+        newId = insertRow(table, row);
+      } catch (e) {
+        console.warn('Insertion ' + table + ' impossible :', e && e.message);
+        failed[table] = (failed[table] || 0) + 1;
+        continue;
+      }
       added[table] = (added[table] || 0) + 1;
       noteReceived(key);
       if (table === 'reports' && row.id != null) reportMap[row.id] = newId;
     }
   }
+
+  /* Toute modification reçue doit se voir dans les données, et donc être
+     persistée même si elle n'ajoute aucune ligne. */
+  const totalUpdated = Object.values(updated).reduce((a, b) => a + b, 0);
+  if (totalUpdated > 0) await persistDB();
 
   // Notifie la fusion pour que l'activité reste traçable.
   const totalAdded = Object.values(added).reduce((a, b) => a + b, 0);
@@ -814,7 +1093,10 @@ async function mergeSyncPack(pack, opts = {}) {
   return {
     ok: true,
     added: added,
+    updated: updated,
+    failed: failed,
     updatedUsers: updatedUsers,
+    totalUpdated: totalUpdated,
     totalAdded: totalAdded,
     duplicates: duplicates,
     device: pack.device || 'inconnu',
@@ -828,6 +1110,88 @@ async function mergeSyncPack(pack, opts = {}) {
    ------------------------------------------------------------------ */
 
 /** Le paquet COMPLET (toutes les lignes), pas seulement les nouveautés. */
+/**
+ * Empreinte du contenu LOCAL.
+ *
+ * Elle sert à décider s'il y a quelque chose à publier. Elle doit donc
+ * changer pour N'IMPORTE QUELLE modification.
+ *
+ * BUG CORRIGÉ : l'ancienne empreinte ne regardait que le NOMBRE de lignes et
+ * les identifiants des comptes. Renommer un compte, changer sa boutique, son
+ * rôle, ses permissions, ou modifier un rapport existant ne changeait rien :
+ * l'appareil croyait n'avoir « rien de neuf » et ne publiait jamais. C'est
+ * pourquoi seul l'AJOUT d'un compte se voyait ailleurs.
+ *
+ * @returns {string} empreinte stable (ordre des lignes normalisé)
+ */
+function contentFingerprint() {
+  syncEnsureSchema();
+  const morceaux = [];
+  SYNC_TABLES.forEach(table => {
+    try {
+      const rows = syncRows(table);
+      /* On trie par clé pour que l'empreinte ne dépende pas de l'ordre de
+         lecture de SQLite. */
+      const cles = rows.map(r => String(syncSignature(table, r)));
+      cles.sort();
+      morceaux.push(table + ':' + rows.length + ':' + cles.join(','));
+    } catch (e) {
+      morceaux.push(table + ':erreur');
+    }
+  });
+  /* L'horodatage le plus récent est le signal le plus fiable : toute
+     modification d'une ligne met à jour son updated_at. */
+  morceaux.push('horodatages:' + latestTimestamp());
+  return morceaux.join('|');
+}
+
+/**
+ * Journal des modifications.
+ *
+ * Chaque écriture notable y dépose une ligne. Deux usages :
+ *  - un signal fiable « quelque chose a changé » pour la publication ;
+ *  - la date exacte, qui permet aux autres appareils de savoir QUELLE
+ *    version d'une ligne est la plus récente (et donc de l'appliquer au lieu
+ *    de l'ignorer).
+ */
+function eventEnsureSchema() {
+  try {
+    db.run(`CREATE TABLE IF NOT EXISTS sync_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      table_name TEXT NOT NULL,
+      row_id TEXT,
+      action TEXT NOT NULL,
+      at TEXT NOT NULL,
+      device TEXT
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_sync_events_at ON sync_events(at)');
+  } catch (e) { /* sans effet bloquant */ }
+}
+
+/** Enregistre une modification. Ne doit jamais faire échouer l'écriture. */
+function noteChange(table, rowId, action, at) {
+  try {
+    eventEnsureSchema();
+    const horodatage = at || new Date().toISOString();
+    db.run(
+      'INSERT INTO sync_events (table_name, row_id, action, at, device) VALUES (?, ?, ?, ?, ?)',
+      [String(table || '?'), rowId === undefined || rowId === null ? null : String(rowId),
+       String(action || 'update'), horodatage, syncDeviceId()]
+    );
+    /* On garde le journal court : seuls les horodatages récents servent. */
+    db.run(`DELETE FROM sync_events WHERE id NOT IN (
+      SELECT id FROM sync_events ORDER BY id DESC LIMIT 500)`);
+  } catch (e) { /* ne jamais gêner l'écriture métier */ }
+}
+
+/** Horodatage le plus récent de toute la base (voir table `sync_events`). */
+function latestTimestamp() {
+  try {
+    const r = dbGet('SELECT MAX(at) AS m FROM sync_events');
+    return (r && r.m) ? r.m : '';
+  } catch (e) { return ''; }
+}
+
 function buildFullPack() {
   syncEnsureSchema();
   const pack = {

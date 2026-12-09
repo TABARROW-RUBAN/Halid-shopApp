@@ -28,8 +28,17 @@
   'use strict';
 
   /* Une synchronisation automatique ne doit pas écrire sans arrêt. */
-  const MIN_PUSH_INTERVAL_MS = 8 * 1000;
-  const AUTO_REFRESH_MS = 20 * 1000;
+  /* Cadence voulue par le propriétaire : la vérification est CONTINUE.
+     - POLL : on interroge le serveur environ deux fois par seconde pour
+       savoir s'il a changé. Un sondage ne coûte presque rien (quelques
+       centaines d'octets) et seules les NOUVEAUTÉS sont ensuite téléchargées.
+     - MIN_PUSH : si l'appareil a lui-même changé, on publie presque
+       immédiatement, pour que les autres voient la modification en moins
+       d'une seconde.
+     Une temporisation adaptative évite de marteler le serveur quand il ne
+     se passe rien, sans jamais dépasser quelques secondes. */
+  const MIN_PUSH_INTERVAL_MS = 700;
+  const AUTO_REFRESH_MS = 500;
 
   let running = false;
   let lastPush = 0;
@@ -278,22 +287,98 @@
    * C'est ce qui permet à un appareil neuf de retrouver les comptes
    * existants, et donc de se connecter normalement.
    */
+  /**
+   * Empreinte du contenu complet d'un paquet.
+   *
+   * Volontairement exhaustive : elle doit changer dès qu'UNE valeur change,
+   * quelle qu'elle soit et dans n'importe quelle table. Le coût est faible
+   * (quelques dizaines de kilo-octets sérialisés toutes les 20 s) face au
+   * risque de ne jamais publier une modification.
+   */
+  function HALID_FINGERPRINT(pack) {
+    const parties = [];
+    const tables = (pack && pack.tables) || {};
+    Object.keys(tables).sort().forEach(t => {
+      const lignes = tables[t] || [];
+      /* Chaque ligne est sérialisée entièrement, colonnes triées : deux
+         contenus identiques donnent la même chaîne, un seul caractère
+         différent change tout. `updated_at` est exclu pour éviter de
+         republier en boucle quand seule la date a bougé. */
+      const rendu = lignes.map(r => {
+        const cols = Object.keys(r || {}).filter(c => c !== 'updated_at').sort();
+        return cols.map(c => c + '=' + String(r[c])).join('&');
+      }).sort();
+      parties.push(t + '[' + rendu.join(';') + ']');
+    });
+    return parties.join('|');
+  }
+
   async function publishSnapshot(force) {
-    const now = Date.now();
     if (!navigator.onLine) return { skipped: true, reason: 'hors-ligne' };
-    if (!force && now - lastPublish < MIN_PUSH_INTERVAL_MS) {
+
+    /* On construit le paquet AVANT de décider : la décision dépend du contenu,
+       pas d'un chronomètre. */
+    const pack = HalidDB.buildFullPack();
+    const empreinte = HALID_FINGERPRINT(pack);
+    const contenuChange = empreinte !== lastFingerprint;
+
+    /* Un contenu différent doit partir tout de suite, même si la dernière
+       publication date de quelques centaines de millisecondes : sinon une
+       modification faite juste après une publication attendrait le cycle
+       suivant (le bug « je modifie, rien ne change ailleurs »). */
+    const now = Date.now();
+    if (!force && !contenuChange && now - lastPublish < MIN_PUSH_INTERVAL_MS) {
       return { skipped: true, reason: 'trop-recent' };
     }
-
-    const pack = HalidDB.buildFullPack();
 
     /* Empreinte du contenu : si la base locale n'a pas bougé depuis le
        dernier envoi, réécrire le serveur est inutile. Cela évite de
        consommer le quota gratuit pour rien. */
-    const fingerprint = JSON.stringify(pack.counts) + '|' + pack.tables.users.map(u => u.id + ':' + u.username).join(',');
-    if (!force && fingerprint === lastFingerprint) {
+    /* BUG CORRIGÉ : l'empreinte ne regardait que le NOMBRE de lignes et les
+       identifiants des comptes. Renommer un compte, changer sa boutique, son
+       rôle, ses permissions ou modifier un rapport existant ne changeait
+       RIEN : l'appareil se croyait « à jour » et ne publiait jamais.
+       Seul l'AJOUT d'un compte passait — exactement ce qui était constaté.
+
+       L'empreinte porte désormais sur le CONTENU COMPLET de la base. */
+    if (!force && !contenuChange) {
       return { skipped: true, reason: 'inchange' };
     }
+
+    /* GARDE-FOU MAJEUR : un appareil qui n'a encore RIEN (ou presque) ne doit
+       jamais publier. Sinon, à la première ouverture, il écraserait la base
+       en ligne — donc le travail de tous les autres. C'est ce qui faisait
+       « disparaître » des données dès qu'un nouvel appareil arrivait. */
+    try {
+      const nbComptes = (pack.counts && pack.counts.users) || 0;
+      const nbDonnees = ((pack.counts && pack.counts.reports) || 0) +
+                        ((pack.counts && pack.counts.cash_movements) || 0) +
+                        ((pack.counts && pack.counts.transfers) || 0) +
+                        ((pack.counts && pack.counts.shortages) || 0);
+
+      /* On ne bloque QUE l'appareil réellement nu : au plus le compte
+         administrateur par défaut, et aucune donnée de gestion. Un appareil
+         qui possède déjà une caisse, un rapport, un manquant ou un compte
+         créé est un appareil de travail : il doit publier.
+         (La première version bloquait tout appareil à un seul compte, ce qui
+         empêchait un appareil de travail de publier sa première saisie.) */
+      if (nbComptes <= 1 && nbDonnees === 0) {
+        const dejaEnLigne = await fetchSnapshot().catch(() => null);
+        const compteEnLigne = dejaEnLigne && dejaEnLigne.ok && dejaEnLigne.counts
+          ? (dejaEnLigne.counts.users || 0) : 0;
+        const donneesEnLigne = dejaEnLigne && dejaEnLigne.ok && dejaEnLigne.counts
+          ? ((dejaEnLigne.counts.reports || 0) + (dejaEnLigne.counts.cash_movements || 0) +
+             (dejaEnLigne.counts.transfers || 0) + (dejaEnLigne.counts.shortages || 0))
+          : 0;
+        /* Plusieurs comptes ou des données en ligne : cet appareil nu ne doit
+           pas les effacer. */
+        if (compteEnLigne > 1 || donneesEnLigne > 0) {
+          return { skipped: true, reason: 'appareil-vide-protection' };
+        }
+      }
+    } catch (e) { /* en cas de doute, on continue : le pire serait de bloquer */ }
+
+    const fingerprint = empreinte;
     const payload = {
       device: deviceId(),
       updated_at: new Date().toISOString(),
@@ -339,6 +424,17 @@
     if (users === 0) return { seeded: false, reason: 'aucun-compte-en-ligne' };
 
     await HalidDB.replaceWithPack(snap.pack);
+
+    /* L'appareil devient une copie exacte du serveur : on aligne l'empreinte
+       sur ce qu'il vient de recevoir. Sans cela, il croit avoir « quelque
+       chose de neuf » à publier et renvoie une version incomplète à la
+       place de la base en ligne — ce qui faisait disparaître les données
+       des autres appareils. */
+    try {
+      lastFingerprint = HALID_FINGERPRINT(HalidDB.buildFullPack());
+      lastPublish = Date.now();
+    } catch (e) { /* sans conséquence */ }
+
     return {
       seeded: true,
       users: users,
@@ -611,17 +707,28 @@
     };
 
     try {
+      /* ORDRE CRITIQUE : on FUSIONNE d'abord, on PUBLIE ensuite.
+         Si l'on publiait d'abord, un appareil dont la base est en retard
+         écraserait le serveur avec sa propre version incomplète — et le
+         travail des autres appareils disparaîtrait. C'est exactement ce qui
+         faisait « disparaître » les saisies.
+
+         La fusion ne peut plus rien écraser à tort : elle compare les dates
+         de modification (updated_at) et garde toujours la version la plus
+         récente, locale ou distante. */
       const pulled = await pullMerge();
       result.received = pulled.received;
       result.duplicates = pulled.duplicates;
       result.added = pulled.added;
+      result.updated = pulled.updated || {};
       result.devices = pulled.devices;
       result.deviceCount = pulled.deviceCount;
 
+      /* On publie le résultat fusionné : nos modifications partent, et les
+         nouveautés reçues sont à leur tour disponibles pour un 3e appareil. */
       const pushed = await pushMine(opts.force);
       if (pushed.sent) result.sent = pushed.sent;
       result.nothingToSend = !!pushed.skipped;
-
       result.published = pushed.sent || 0;
 
       result.ok = true;
@@ -740,13 +847,18 @@
 
   let pendingTimer = null;
 
+  /**
+   * Programme une synchronisation rapprochée après une écriture locale.
+   * Le délai est très court : une saisie doit apparaître ailleurs en moins
+   * d'une seconde, sans que l'utilisateur appuie sur quoi que ce soit.
+   */
   function scheduleSync(delayMs) {
     if (!isConfigured()) return;
     if (pendingTimer) return;                 // déjà programmé
     pendingTimer = setTimeout(() => {
       pendingTimer = null;
       syncNow({ silent: true }).catch(() => {});
-    }, typeof delayMs === 'number' ? delayMs : 900);
+    }, typeof delayMs === 'number' ? delayMs : 250);
   }
 
   /* ---------------- Interface ---------------- */
@@ -769,10 +881,13 @@
     if (started || !isConfigured()) return;
     started = true;
 
-    setTimeout(() => { syncNow({ silent: false }); }, 1500);
+    setTimeout(() => { syncNow({ silent: false }); }, 1200);
 
+    /* Vérification CONTINUE. `syncNow` s'auto-régule (file d'attente interne
+       et temporisation adaptative) : si un cycle dure plus longtemps que
+       l'intervalle, les appels suivants sont simplement fusionnés. */
     setInterval(() => {
-      if (navigator.onLine) syncNow({ silent: false });
+      if (navigator.onLine) syncNow({ silent: true });
     }, AUTO_REFRESH_MS);
 
     /* Les navigateurs mobiles suspendent les minuteurs quand l'application
