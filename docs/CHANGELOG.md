@@ -1,5 +1,75 @@
 # Journal des modifications
 
+## Version 22 — décembre 2026
+
+### Supprimer définitivement un compte (super admin)
+
+Dans **Comptes → Gérer** une fiche, un bouton rouge
+« **Supprimer définitivement ce compte** » est disponible pour
+l'administrateur suprême.
+
+**Double confirmation** avant d'agir : la première nomme le compte et explique
+les conséquences, la seconde demande une dernière vérification. L'action est
+irréversible.
+
+Ce qui se passe :
+
+- le compte **disparaît de la liste** sur tous les appareils ;
+- il **ne peut plus se connecter** — le message dit « Ce compte a été
+  supprimé » et non « identifiant introuvable » ;
+- son **nom d'utilisateur est libéré** : « jean » peut être réattribué à
+  quelqu'un d'autre ;
+- son mot de passe et sa photo sont effacés ;
+- une notification annonce la suppression sur tous les appareils.
+
+### L'historique est conservé par défaut
+
+Les rapports, caisses et manquants de la personne **restent consultables** et
+gardent son nom, marqué « (compte supprimé) ». C'est volontaire : effacer la
+trace rendrait impossible de savoir qui a fait quoi — exactement ce que
+l'application doit garantir.
+
+Une case à cocher, **décochée par défaut** et écrite en rouge, permet de
+demander l'effacement complet : « Effacer aussi tout son historique ». Dans ce
+cas les rapports et opérations disparaissent et **les totaux de caisse
+changent** — la confirmation le dit explicitement.
+
+### Protections
+
+- **L'administrateur suprême ne peut pas être supprimé** : c'est lui qui garde
+  le contrôle de l'application.
+- **Nul ne peut supprimer son propre compte** : sinon un administrateur se
+  verrouillerait dehors.
+- Un administrateur de boutique **ne voit pas** le bouton de suppression.
+- Le bouton n'apparaît pas non plus sur la fiche de l'admin suprême.
+
+### Une suppression ne peut jamais être annulée
+
+C'est le point délicat : un autre appareil qui n'était pas au courant possède
+encore une version **active** du compte. Trois garanties ont été ajoutées :
+
+1. la fusion des comptes se fait maintenant par **identité stable** (`uid`) et
+   non par nom d'utilisateur — or la suppression libère justement ce nom ;
+2. elle retrouve aussi la **trace de suppression** (`supprime_<identifiant>_<n>`),
+   ce qui permet de reconnaître la même personne ;
+3. une règle explicite : **une version active ne peut jamais écraser une
+   suppression**. Le compte ne revient pas.
+
+### Tests — 398/398
+
+| Suite | Résultat |
+|---|---|
+| **Suppression (données)** : protections, marque, libération du nom, effacement du mot de passe et de la photo, historique conservé, connexion refusée, propagation à un 2ᵉ appareil, **appareil en retard qui ne fait pas revenir le compte**, effacement complet de l'historique, réattribution de l'identifiant | **22/22** |
+| **Suppression (interface réelle)** : bouton visible pour le supreme, deux confirmations, disparition de la liste, bouton caché pour un admin simple | **12/12** |
+| Synchronisation exhaustive | **21/21** |
+| Notifications | **12/12** |
+| Parcours complet avec clic | **8/8** |
+| Visibilité et boutiques | **15/15** |
+| Audit complet | **116 vérifications** |
+| 16 autres suites | **192/192** |
+
+---
+
 ## Version 21 — décembre 2026
 
 ### TOUT le monde voit TOUT
