@@ -1,5 +1,49 @@
 # Journal des modifications
 
+## Version 8 — décembre 2026
+
+### 1. Synchronisation entre appareils : elle FUSIONNE, elle n'écrase plus
+La version précédente remplaçait la base : impossible de saisir des deux
+côtés. Elle est remplacée par une vraie fusion à double sens.
+
+- **Envoyer mes données à l'autre appareil** : télécharge un fichier
+  `.halidsync` contenant seulement les **nouveautés** de cet appareil.
+- **Recevoir les données de l'autre appareil** : ajoute au base locale ce qui
+  manque, **sans jamais rien effacer**.
+
+Points techniques :
+- Chaque ligne est identifiée par une **signature métier** (boutique, date,
+  type, montant…), pas par son `id` — les identifiants diffèrent d'un appareil
+  à l'autre.
+- Les comptes sont rapprochés par **nom d'utilisateur**, puis les rapports
+  sont reliés au bon auteur grâce à une correspondance d'identifiants.
+- Une table `sync_log` note ce qui a déjà été envoyé ou reçu : les fichiers
+  restent petits et un appareil ne renvoie pas en écho ce qu'il vient de
+  recevoir.
+- Un import répété n'ajoute **aucun doublon**.
+- Bug corrigé au passage : `insertRow` était déclarée `async` alors qu'elle est
+  synchrone ; elle renvoyait une `Promise` à la place du nouvel identifiant, ce
+  qui faisait échouer la liaison des rapports à leur auteur.
+
+Tests : 20/20 sur deux bases séparées simulant deux appareils.
+
+### 2. Zoom bloqué
+`user-scalable=no` ajouté sur les trois pages, plus un blocage JavaScript des
+gestes à deux doigts et du double-tap (Safari sur iPhone ignore l'attribut).
+Les champs de saisie restent utilisables.
+
+### 3. Fin de page cachée par la barre du bas
+**Cause** : la règle `html.pwa-standalone body` fixait
+`padding-bottom: env(safe-area-inset-bottom)`, ce qui **écrasait** la marge de
+84 px prévue pour la barre. En mode application installée (donc exactement le
+cas signalé), les derniers boutons passaient sous la barre.
+
+**Correction** : la marge vaut maintenant `68px + zone gestuelle + 24px`, sur
+`body` comme en mode application, et retombe à zéro sur ordinateur. La barre
+elle-même mesure `68px + env(safe-area-inset-bottom)`.
+
+---
+
 ## Version 7 — décembre 2026
 
 Trois problèmes signalés après la mise en ligne, corrigés ici.

@@ -1018,9 +1018,67 @@
     $('btnPdfList').onclick = openPdfModal;
     $('btnPdfFinance').onclick = openPdfModal;
     $('pdfGenerateBtn').onclick = generatePdf;
+    /* ---------- SYNCHRONISATION ENTRE APPAREILS ----------
+       Envoi : télécharge un fichier .halidsync avec les nouveautés.
+       Réception : fusionne un fichier reçu, sans rien effacer. */
+
+    $('rowSyncSend').onclick = async () => {
+      try {
+        const res = await HalidDB.exportSyncFile();
+        if (res.total === 0) {
+          toast('Rien de nouveau à envoyer : cet appareil est déjà à jour.');
+        } else {
+          const d = [];
+          if (res.counts.reports) d.push(res.counts.reports + ' rapport(s)');
+          if (res.counts.cash_movements) d.push(res.counts.cash_movements + ' opération(s) de caisse');
+          if (res.counts.transfers) d.push(res.counts.transfers + ' transfert(s)');
+          if (res.counts.shortages) d.push(res.counts.shortages + ' manquant(s)');
+          if (res.counts.users) d.push(res.counts.users + ' compte(s)');
+          alert('Fichier de synchronisation téléchargé ✔\n\n' + (d.join('\n') || 'Comptes') +
+            '\n\nEnvoyez ce fichier sur l\'autre appareil (WhatsApp, Bluetooth, e-mail),\n' +
+            'puis là-bas appuyez sur « Recevoir les données de l\'autre appareil ».');
+        }
+      } catch (e) {
+        console.error(e);
+        toast('Envoi impossible : ' + (e.message || e), 'error');
+      }
+    };
+
+    $('rowSyncReceive').onclick = () => $('syncFile').click();
+
+    $('syncFile').onchange = async e => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const res = await HalidDB.importSyncFile(file);
+        const a = res.added;
+        const ligne = (n, s) => (n ? n + ' ' + s + '\n' : '');
+        if (res.totalAdded === 0) {
+          alert('Rien de nouveau ✔\n\nCet appareil avait déjà toutes les données de « ' +
+            res.device + ' ». Rien n\'a été modifié.');
+        } else {
+          alert('Synchronisation réussie ✔\n\n' +
+            'Reçu de l\'appareil « ' + res.device + ' » :\n\n' +
+            ligne(a.users, 'compte(s)') +
+            ligne(a.reports, 'rapport(s)') +
+            ligne(a.cash_movements, 'opération(s) de caisse') +
+            ligne(a.transfers, 'transfert(s)') +
+            ligne(a.shortages, 'manquant(s)') +
+            ligne(a.notifications, 'notification(s)') +
+            '\nAucune donnée existante n\'a été effacée.');
+        }
+        // Recharge pour que les pages affichent les nouvelles données.
+        if (res.totalAdded > 0) location.reload();
+      } catch (err) {
+        console.error(err);
+        alert('Synchronisation impossible\n\n' + (err.message || err));
+      }
+    };
+
     $('rowExport').onclick = () => {
       HalidDB.exportDBFile();
-      toast('Sauvegarde téléchargée. Importez-la sur l\'autre appareil via « Importer une sauvegarde ».');
+      toast('Sauvegarde complète téléchargée (copie de sécurité).');
     };
 
     /* Import : remplace les données locales par une sauvegarde
@@ -1030,7 +1088,7 @@
       const file = e.target.files[0];
       e.target.value = '';
       if (!file) return;
-      if (!confirm('Importer cette sauvegarde ?\n\n⚠️ Les données actuellement sur CET appareil seront REMPLACÉES.\n\nFaites d\'abord un export si vous voulez les garder.')) return;
+      if (!confirm('Restaurer cette sauvegarde ?\n\n⚠️ Attention : les données actuellement sur CET appareil seront REMPLACÉES par celles du fichier.\n\nPour FUSIONNER sans rien perdre, utilisez plutôt « Recevoir les données de l\'autre appareil ».\n\nContinuer ?')) return;
       try {
         const res = await HalidDB.importDBFile(file);
         const s2 = res.stats;
