@@ -356,35 +356,6 @@
         </button>
       </form>
 
-      <!-- ===== SYNCHRONISATION (premier réglage / nouvel appareil) ===== -->
-      <div class="sync-login" id="syncLogin">
-        <button type="button" class="sync-toggle" id="syncToggle">
-          <i class="fas fa-cloud"></i>
-          <span id="syncToggleText">Synchroniser cet appareil</span>
-          <i class="fas fa-chevron-down chev" id="syncChev"></i>
-        </button>
-
-        <div class="sync-body" id="syncBody">
-          <p class="sync-help" id="syncHelp">
-            Choisissez un <b>nom d'équipe</b> — un simple mot que vous
-            retiendrez. Entrez <b>le même nom sur chaque appareil</b> : ils
-            partageront alors les mêmes données, automatiquement.
-          </p>
-
-          <div class="sync-state" id="syncState" style="display:none">
-            <span class="sync-dot" id="syncDot"></span>
-            <span id="syncStateText">—</span>
-          </div>
-
-          <input type="text" class="form-control mb-2" id="syncCode"
-                 placeholder="Ex : halid-shop" autocomplete="off"
-                 autocapitalize="none" spellcheck="false">
-          <button type="button" class="btn-sync" id="syncConnect">
-            <i class="fas fa-people-group"></i>
-            <span id="syncConnectText">Rejoindre mon équipe</span>
-          </button>
-        </div>
-      </div>
 
       <!-- Formulaire CHANGEMENT MOT DE PASSE (1ère connexion) -->
       <form id="changePwdForm" class="change-pwd-screen" novalidate>
@@ -538,117 +509,13 @@
     let pendingUser = null;
 
     /* =========================================================
-       SYNCHRONISATION DEPUIS L'ÉCRAN DE CONNEXION
+       SYNCHRONISATION — AUCUN RÉGLAGE SUR L'APPAREIL
        ---------------------------------------------------------
-       C'est ici que se règle le cas de l'appareil NEUF. Sans cela,
-       un téléphone ne pouvait jamais retrouver les comptes créés
-       sur un autre appareil : il n'y avait personne pour se
-       connecter, et la synchronisation ne démarrait jamais.
+       L'application connaît son serveur (adresse intégrée dans cloud.js).
+       Sur un appareil neuf, elle se relie toute seule et récupère les
+       comptes existants AVANT d'afficher le formulaire : on saisit
+       simplement son identifiant et son mot de passe.
        ========================================================= */
-
-    function syncSetState(kind, text) {
-      const box = $('syncState');
-      const dot = $('syncDot');
-      box.style.display = 'flex';
-      dot.className = 'sync-dot ' + (kind || '');
-      $('syncStateText').textContent = text;
-    }
-
-    function refreshSyncPanel() {
-      if (!window.HalidCloud) return;
-      const configured = HalidCloud.isConfigured();
-      const url = HalidCloud.getUrl();
-
-      const code = HalidCloud.getCode();
-      $('syncCode').value = code || '';
-      $('syncConnectText').textContent = configured
-        ? 'Mettre à jour mes données'
-        : 'Rejoindre mon équipe';
-      $('syncToggleText').textContent = configured
-        ? 'Équipe : ' + (code || 'connectée')
-        : 'Rejoindre mon équipe';
-
-      if (configured) {
-        syncSetState('on', 'Cet appareil partage les données de l’équipe « ' + (code || '?') + ' ».');
-      } else {
-        $('syncState').style.display = 'none';
-      }
-    }
-
-    function openSyncPanel(force) {
-      const body = $('syncBody');
-      const isOpen = body.classList.contains('open');
-      if (force || !isOpen) {
-        body.classList.add('open');
-        $('syncChev').style.transform = 'rotate(180deg)';
-      }
-      refreshSyncPanel();
-    }
-
-    function bindSyncPanel() {
-      if (!window.HalidCloud) return;
-
-      $('syncToggle').addEventListener('click', () => {
-        const body = $('syncBody');
-        const open = body.classList.toggle('open');
-        $('syncChev').style.transform = open ? 'rotate(180deg)' : 'none';
-        refreshSyncPanel();
-      });
-
-      $('syncConnect').addEventListener('click', async () => {
-        const code = $('syncCode').value.trim();
-        if (!code) {
-          syncSetState('err', 'Choisissez d’abord un nom d’équipe.');
-          return;
-        }
-        if (HalidCloud.slugify(code).length < 3) {
-          syncSetState('err', 'Le nom d’équipe doit contenir au moins 3 lettres.');
-          return;
-        }
-
-        const btn = $('syncConnect');
-        btn.disabled = true;
-        $('syncConnectText').textContent = 'Connexion en cours…';
-        syncSetState('', 'Recherche de votre équipe…');
-
-        try {
-          HalidCloud.setCode(code);
-          const url = HalidCloud.urlFromCode(code);
-          const res = await HalidCloud.connect(url);
-
-          if (!res.ok) {
-            HalidCloud.setCode('');
-            const msg = 'Équipe introuvable ou inaccessible.';
-            syncSetState('err', msg);
-            hideError('loginError');
-            showError('loginError', 'loginErrorText', msg);
-            return;
-          }
-
-          const n = res.seeded ? res.seeded.users : (res.test.deviceCount ? -1 : 0);
-
-          if (res.seeded && res.seeded.users > 0) {
-            syncSetState('on', res.seeded.users + ' compte(s) récupéré(s). Reconnectez-vous.');
-            toast('Données récupérées : ' + res.seeded.users + ' compte(s). Vous pouvez maintenant vous connecter.');
-            // La page est rechargée pour repartir d'une base propre.
-            setTimeout(() => window.location.reload(), 1400);
-          } else {
-            syncSetState('on', 'Cet appareil est relié. Les données circuleront automatiquement.');
-            toast('Appareil relié à la base en ligne.');
-          }
-          refreshSyncPanel();
-        } catch (e) {
-          console.error(e);
-          const msg = (window.HalidCloud && HalidCloud.explain) ? HalidCloud.explain(e) : (e.message || String(e));
-          syncSetState('err', msg);
-        } finally {
-          btn.disabled = false;
-          $('syncConnectText').textContent = 'Mettre à jour mes données';
-        }
-      });
-
-
-    }
 
     async function boot() {
       $('year').textContent = new Date().getFullYear();
@@ -668,26 +535,19 @@
         return;
       }
 
-      bindSyncPanel();
-      refreshSyncPanel();
-
-      /* APPAREIL NEUF : si la base locale est vide et qu'une adresse de
-         synchronisation est déjà enregistrée, on récupère d'abord la base
-         en ligne. Sinon l'utilisateur se retrouverait devant un écran de
-         connexion sans aucun compte. */
-      if (window.HalidCloud && HalidCloud.isConfigured()) {
+      /* APPAREL NEUF : on récupère la base en ligne AVANT tout le reste,
+         silencieusement. L'utilisateur n'a rien à configurer : il saisit
+         simplement son identifiant et son mot de passe. */
+      if (window.HalidCloud) {
         try {
           const seeded = await HalidCloud.bootstrapIfEmpty();
           if (seeded && seeded.seeded && seeded.users > 0) {
-            toast('Données récupérées depuis la base en ligne (' + seeded.users + ' compte(s)).');
-            refreshSyncPanel();
+            console.info('Base récupérée en ligne :', seeded.users, 'compte(s)');
+            if (window.HalidSplash) window.HalidSplash.ready();
           }
         } catch (e) {
           console.warn('Récupération au démarrage :', e);
         }
-      } else if (window.HalidCloud) {
-        // Pas encore configuré : on ouvre le panneau pour guider l'utilisateur.
-        openSyncPanel(true);
       }
 
       const updateOnline = () => {

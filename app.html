@@ -275,47 +275,24 @@
       <button class="row-i" id="rowPwd"><i class="fas fa-key"></i>Mot de passe<i class="fas fa-chevron-right chev"></i></button>
       <button class="row-i" id="rowRemove"><i class="far fa-trash-can"></i>Supprimer la photo<i class="fas fa-chevron-right chev"></i></button>
       <button class="row-i" id="rowInstall" style="display:none"><i class="fas fa-mobile-screen-button"></i>Installer l'application<i class="fas fa-chevron-right chev"></i></button>
-      <!-- ===== Synchronisation automatique entre appareils ===== -->
+      <!-- ===== Synchronisation automatique (aucun réglage) ===== -->
       <div class="sync-card" id="syncCard">
         <div class="sc-head">
           <span class="sc-dot" id="scDot"></span>
           <div>
             <div class="sc-title" id="scTitle">Synchronisation</div>
-            <div class="sc-sub" id="scSub">Non configurée</div>
+            <div class="sc-sub" id="scSub">Connexion…</div>
           </div>
           <button class="sc-refresh" id="scRefresh" aria-label="Synchroniser maintenant">
             <i class="fas fa-rotate"></i>
           </button>
         </div>
-
-        <div id="scSetup">
-          <p class="sc-help">
-            Choisissez un <b>nom d'équipe</b> — un simple mot que vous
-            retiendrez. Entrez <b>le même nom sur chaque appareil</b> : ils
-            partageront alors les mêmes données, automatiquement.
-          </p>
-          <input type="text" class="form-control form-control-sm mb-2" id="scCode"
-                 placeholder="Ex : halid-shop" autocomplete="off"
-                 autocapitalize="none" spellcheck="false">
-          <button class="btn-red w-100" id="scConnect">
-            <i class="fas fa-people-group me-1"></i>Rejoindre mon équipe
-          </button>
+        <div class="sc-info">
+          <span>Dernière synchronisation</span><b id="scLast">jamais</b>
         </div>
-
-        <div id="scReady" style="display:none">
-          <div class="sc-info">
-            <span>Appareils connectés</span><b id="scDevices">–</b>
-          </div>
-          <div class="sc-info">
-            <span>Dernière synchronisation</span><b id="scLast">jamais</b>
-          </div>
-          <button class="btn-outline-red w-100 mt-2" id="scSyncNow">
-            <i class="fas fa-rotate me-1"></i>Synchroniser maintenant
-          </button>
-          <button class="row-link" id="scDisconnect">
-            <i class="fas fa-plug-circle-xmark"></i>Déconnecter cet appareil
-          </button>
-        </div>
+        <button class="btn-outline-red w-100 mt-2" id="scSyncNow">
+          <i class="fas fa-rotate me-1"></i>Synchroniser maintenant
+        </button>
       </div>
 
       <div class="row-hint">

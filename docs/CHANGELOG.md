@@ -1,5 +1,54 @@
 # Journal des modifications
 
+## Version 13 — décembre 2026
+
+### Zéro réglage : l'application connaît son serveur
+
+C'était la demande de fond, et elle est maintenant satisfaite.
+
+**Avant** : il fallait coller une adresse, puis un nom d'équipe, sur chaque
+appareil. Aucune application normale ne fonctionne comme ça.
+
+**Maintenant** : l'adresse du serveur est **inscrite dans le code**
+(`BUILT_IN_URL` dans `cloud.js`), exactement comme WhatsApp connaît ses
+serveurs. Le comportement devient :
+
+1. On ouvre l'application — sur **n'importe quel appareil**, même tout neuf.
+2. Elle se relie toute seule et récupère les comptes existants, en silence.
+3. On saisit **identifiant + mot de passe**. C'est tout.
+
+Aucun panneau de réglage, aucun lien, aucun nom d'équipe à retenir.
+
+### Ce qui a été retiré
+
+- Le panneau « Synchroniser cet appareil » de l'écran de connexion.
+- Les champs « nom d'équipe » et « adresse » (écran de connexion et profil).
+- Le guide technique qui expliquait comment créer une base.
+- Les boutons « se déconnecter de la synchronisation ».
+
+La carte de **Mon profil** n'affiche plus que l'état : point vert / rouge,
+dernière synchronisation, et un bouton « Synchroniser maintenant ».
+
+### Sécurité : point à traiter
+
+Cette simplification **ne règle pas** la sécurité. L'adresse du serveur est
+désormais publique (elle est dans le code). Tant que la base reste en mode
+« Test », **quiconque lit le code peut lire les données**.
+
+La correction prévue : activer l'authentification anonyme Firebase et des
+règles qui n'autorisent l'accès qu'aux appareils authentifiés. À faire avant
+mise en production.
+
+### Tests
+
+| Suite | Résultat |
+|---|---|
+| Synchronisation complète (neuf, bidirectionnel, anti-perte) | **29/29** |
+| Nom d'équipe (conservé pour compatibilité) | **5/5** |
+| Non-régression métier | **8/8** |
+
+---
+
 ## Version 12 — décembre 2026
 
 ### Plus de lien à coller : un simple « nom d'équipe »

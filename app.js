@@ -1042,24 +1042,10 @@
     if (!window.HalidCloud || !$('scDot')) return;
     const st = HalidCloud.status();
     const dot = $('scDot'), title = $('scTitle'), sub = $('scSub');
-
-    $('scSetup').style.display = st.configured ? 'none' : 'block';
-    $('scReady').style.display = st.configured ? 'block' : 'none';
-    if (!st.configured) { if ($('scCode')) $('scCode').value = ''; }
-    else if ($('scCode') && window.HalidCloud && HalidCloud.getCode) {
-      $('scCode').value = HalidCloud.getCode();
-    }
-
-    if (!st.configured) {
-      dot.className = 'sc-dot';
-      title.textContent = 'Synchronisation';
-      sub.textContent = !st.online ? 'Hors ligne' : 'Non configurée';
-      return;
-    }
-
-    $('scLast').textContent = timeAgo(st.lastAt);
-
     const last = st.last;
+
+    if ($('scLast')) $('scLast').textContent = timeAgo(st.lastAt);
+
     if (last && last.error) {
       dot.className = 'sc-dot err';
       title.textContent = 'Synchronisation en attente';
@@ -1067,19 +1053,13 @@
     } else if (!st.online) {
       dot.className = 'sc-dot';
       title.textContent = 'Hors ligne';
-      sub.textContent = 'Les données seront envoyées au retour du réseau';
+      sub.textContent = 'Les données partiront au retour du réseau';
     } else {
       dot.className = 'sc-dot on';
       title.textContent = 'Synchronisation active';
       sub.textContent = last
-        ? (last.received > 0
-            ? last.received + ' élément(s) reçu(s)'
-            : 'Tout est à jour')
-        : 'En attente de la première synchronisation';
-    }
-
-    if (last && typeof last.deviceCount === 'number') {
-      $('scDevices').textContent = last.deviceCount || 1;
+        ? (last.received > 0 ? last.received + ' élément(s) reçu(s)' : 'Tout est à jour')
+        : 'En attente';
     }
   }
 
@@ -1099,43 +1079,6 @@
     }
   };
 
-  $('scConnect').onclick = async () => {
-    const code = $('scCode').value.trim();
-    if (!code) { toast('Choisissez un nom d’équipe.', 'error'); return; }
-    if (HalidCloud.slugify(code).length < 3) {
-      toast('Le nom d’équipe doit contenir au moins 3 lettres.', 'error'); return;
-    }
-    const btn = $('scConnect');
-    btn.disabled = true;
-    btn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Connexion…';
-    try {
-      HalidCloud.setCode(code);
-      const res = await HalidCloud.connect(HalidCloud.urlFromCode(code));
-      if (!res.ok) {
-        HalidCloud.setCode('');
-        alert('Équipe introuvable\n\n' +
-          'Vérifiez le nom d’équipe : il doit être écrit exactement pareil ' +
-          'que sur l’autre appareil, et les règles de la base doivent ' +
-          'autoriser la lecture et l’écriture.');
-        return;
-      }
-      const n = (res.sync && res.sync.received) || 0;
-      alert('Cet appareil est connecté ✔\n\n' +
-        (res.test.deviceCount > 0
-          ? res.test.deviceCount + ' appareil(s) utilisent déjà cet espace.'
-          : 'Vous êtes le premier appareil sur cet espace.') +
-        (n > 0 ? '\n\n' + n + ' élément(s) récupéré(s) tout de suite.' : '') +
-        '\n\nLes prochaines synchronisations se feront toutes seules.');
-      refreshSyncCard();
-      if (n > 0) location.reload();
-    } catch (e) {
-      console.error(e);
-      alert('Connexion impossible\n\n' + HalidCloud.explain(e));
-    } finally {
-      btn.disabled = false;
-      btn.innerHTML = '<i class="fas fa-link me-1"></i>Connecter cet appareil';
-    }
-  };
 
   $('scSyncNow').onclick = async () => {
     const btn = $('scSyncNow');
@@ -1162,7 +1105,7 @@
   };
 
   $('scRefresh').onclick = async () => {
-    if (!HalidCloud.isConfigured()) { if ($('scCode')) $('scCode').focus(); return; }
+    if (!HalidCloud.isConfigured()) return;
     $('scRefresh').classList.add('spin');
     try {
       const res = await HalidCloud.syncNow({ force: true, silent: true });
@@ -1179,12 +1122,6 @@
     }
   };
 
-  $('scDisconnect').onclick = () => {
-    if (!confirm('Déconnecter cet appareil de la synchronisation ?\n\nLes données restent sur l’appareil, mais il ne partagera plus rien. Les autres appareils ne sont pas touchés.')) return;
-    HalidCloud.disconnect();
-    refreshSyncCard();
-    toast('Appareil déconnecté.');
-  };
 
 
 

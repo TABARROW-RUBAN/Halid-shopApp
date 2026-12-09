@@ -55,7 +55,24 @@
     return u.replace(/\/+$/, '');
   }
 
-  function getUrl() { return cfg('url') || ''; }
+  /* ==================================================================
+     ADRESSE FIXÉE DANS L'APPLICATION
+     --------------------------------------------------------------
+     Comme WhatsApp : l'application connaît déjà son serveur. Aucun
+     réglage à faire sur un nouvel appareil — on ouvre, on saisit
+     identifiant + mot de passe, et c'est tout.
+
+     Pour changer de serveur (migration, nouvelle base), il suffit de
+     modifier cette ligne et de publier une nouvelle version : tous les
+     appareils basculent automatiquement à la mise à jour.
+     ================================================================== */
+  const BUILT_IN_URL = 'https://halid-shop-halid-shop.firebaseio.com';
+
+  /** Adresse active : celle inscrite dans le code, prioritaire. */
+  function getUrl() {
+    if (BUILT_IN_URL) return BUILT_IN_URL;
+    return cfg('url') || '';
+  }
 
   function setUrl(raw) {
     const u = normalizeUrl(raw);
@@ -63,7 +80,17 @@
     return u;
   }
 
+  /** Toujours vrai quand l'adresse est intégrée : rien à configurer. */
   function isConfigured() { return !!getUrl(); }
+
+  /** Vrai si l'appareil n'a pas encore été relié (première ouverture). */
+  function needsSetup() {
+    return !cfg('joined');
+  }
+
+  function markJoined() {
+    cfg('joined', '1');
+  }
 
   /* ------------------------------------------------------------------
      CODE D'ATELIER : un simple mot à retenir, au lieu d'un lien technique.
@@ -402,6 +429,7 @@
       running = false;
       lastResult = result;
       cfg('last_at', result.at);
+      if (result.ok) markJoined();
     }
 
     if (!opts.silent) notifyUi(result);
@@ -541,7 +569,7 @@
   window.HalidCloud = {
     /* configuration */
     getUrl, setUrl, normalizeUrl, isConfigured, connect, disconnect, testConnection,
-    slugify, urlFromCode, setCode, getCode,
+    slugify, urlFromCode, setCode, getCode, needsSetup, markJoined, BUILT_IN_URL,
     status, lastSyncAt,
     /* actions */
     syncNow, pullMerge, pushMine, startAuto,
