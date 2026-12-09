@@ -297,8 +297,17 @@ function migrateSchema() {
 }
 
 /* ---------- Init ---------- */
+/* Un seul démarrage à la fois.
+   Sans ce verrou, deux appels simultanés (page de connexion + application)
+   ouvrent deux bases et tentent chacune de créer le compte administrateur :
+   la seconde échoue sur « UNIQUE constraint failed: users.username » et
+   l'écran reste vide. Bug réellement observé sur téléphone. */
+let initEnCours = null;
+
 async function initDB() {
   if (db) return db;
+  if (initEnCours) return initEnCours;
+  initEnCours = (async () => {
   try {
     // Fichiers servis depuis l'application elle-même : aucune dépendance externe.
     SQL = await initSqlJs({ locateFile: file => `vendor/js/${file}` });
@@ -311,7 +320,14 @@ async function initDB() {
     return db;
   } catch (error) {
     console.error("Erreur d'initialisation SQL.js:", error);
+    db = null;                 // on pourra réessayer proprement
     throw error;
+  }
+  })();
+  try {
+    return await initEnCours;
+  } finally {
+    initEnCours = null;
   }
 }
 
@@ -319,8 +335,10 @@ async function seedAdminSupreme() {
   const res = db.exec("SELECT id FROM users WHERE role = 'admin_supreme' LIMIT 1");
   if (res.length && res[0].values.length) return;
   const hash = await hashPassword('tabarrow2005');
+  /* INSERT OR IGNORE : si le compte existe déjà (démarrage concurrent,
+     autre appareil), on ne casse pas le démarrage. */
   db.run(
-    `INSERT INTO users (username, full_name, password_hash, role, status, must_change_password, permissions, shop)
+    `INSERT OR IGNORE INTO users (username, full_name, password_hash, role, status, must_change_password, permissions, shop)
      VALUES (?, ?, ?, 'admin_supreme', 'active', 1, '["all"]', 'bulongo')`,
     ['TABARROW RUBAN', 'TABARROW RUBAN', hash]
   );

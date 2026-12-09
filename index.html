@@ -454,9 +454,11 @@
     /* ---------- UI HELPERS ---------- */
     function showError(elId, textId, msg) {
       const el = $(elId);
-      $(textId).textContent = msg;
+      const txt = $(textId);
+      if (!el || !txt) return;          /* un identifiant absent ne doit jamais bloquer */
+      txt.textContent = msg;
       el.classList.add('show');
-      el.animate(
+      if (typeof el.animate === 'function') el.animate(
         [{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(0)' }],
         { duration: 350 }
       );
@@ -529,8 +531,11 @@
       try {
         await HalidDB.init();
       } catch (e) {
+        /* Sans ce détail, l'utilisateur voit « impossible d'initialiser » et
+           ne peut rien transmettre. On affiche donc la cause réelle. */
         console.error("Erreur DB au démarrage :", e);
-        showError('loginError', 'loginErrorText', 'Impossible d\'initialiser la base de données. Vérifiez votre connexion internet pour le premier lancement.');
+        showError('loginError', 'loginErrorText',
+          'Impossible d\'ouvrir la base locale : ' + (e && e.message ? e.message : e));
         if (window.HalidSplash) window.HalidSplash.ready();
         return;
       }

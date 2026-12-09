@@ -348,6 +348,30 @@
     };
   }
 
+  /* ---------------- REMISE À ZÉRO ----------------
+     Écrase tout le contenu de la base puis republie la base locale.
+     Utilisé quand des données divergentes se sont accumulées sur des
+     appareils qui ne se parlaient pas. Le chemin est explicitement
+     `/halid` : on ne touche JAMAIS à autre chose. */
+
+  async function wipeRemote() {
+    const url = getUrl();
+    if (!url) return { ok: false, error: 'Aucune adresse de serveur.' };
+    try {
+      const res = await fetch(url + '/halid.json', {
+        method: 'DELETE', cache: 'no-store'
+      });
+      if (!res.ok) {
+        return { ok: false, error: 'Le serveur refuse l\'effacement (statut ' + res.status + ').' };
+      }
+      lastFingerprint = null;
+      lastPublish = 0;
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: 'Effacement impossible : ' + (e.message || e) };
+    }
+  }
+
   /* ---------------- RECHERCHE AUTOMATIQUE DE LA BASE ----------------
      Le nom de la base Firebase choisi par le propriétaire est inconnu du
      code. Plutôt que d'imposer un lien à recopier, l'application essaie
@@ -771,7 +795,7 @@
     /* actions */
     syncNow, pullMerge, pushMine, startAuto, scheduleSync,
     publishSnapshot, fetchSnapshot, bootstrapIfEmpty, diagnose,
-    parseFirebaseUrl, probeUrl, candidatesFor, findBase,
+    parseFirebaseUrl, probeUrl, candidatesFor, findBase, wipeRemote,
     deviceId, explain, normalizePack, packFromNode, rowsFrom
   };
 })();

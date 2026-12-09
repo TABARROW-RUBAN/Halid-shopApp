@@ -210,6 +210,7 @@
 
   window.HalidSplash = {
     hide: hideSplash,
+    isVisible: () => !hidden,
     isStandalone,
     canInstall: () => !!deferredPrompt,
     promptInstall,

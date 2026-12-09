@@ -1,5 +1,63 @@
 # Journal des modifications
 
+## Version 17 — décembre 2026
+
+### Écran blanc sur téléphone : corrigé
+
+La page s'ouvrait sur du vide. Deux causes réelles, trouvées par un test qui
+ouvre vraiment la page dans un navigateur simulé :
+
+1. **Un seul identifiant absent du HTML faisait tomber toute la page.**
+   `$()` renvoyait `null` et l'affectation `$('x').onclick = …` levait une
+   erreur dans `init()` : plus rien ne s'affichait, sans message. L'accès aux
+   éléments est désormais **tolérant** (objet inerte) et l'oubli est signalé
+   dans la console.
+2. **Base initialisée deux fois en parallèle** → `UNIQUE constraint failed:
+   users.username` → démarrage interrompu. `initDB()` possède maintenant un
+   **verrou** (`initEnCours`) et le compte administrateur est créé avec
+   `INSERT OR IGNORE`.
+
+Ajouté aussi : un **chien de garde** qui vérifie après 6 s que quelque chose
+est réellement affiché. Si l'écran est vide ou coincé derrière le démarrage,
+il affiche un **écran de secours** avec la cause et deux boutons (Recharger,
+Réinitialiser cet appareil). Plus jamais de page blanche muette.
+
+### Bouton « Repartir de zéro »
+
+Suite à une divergence constatée entre appareils, un effacement propre est
+disponible : *Mon profil → « Repartir de zéro sur tous les appareils »*.
+`DELETE` sur `/halid` uniquement (jamais ailleurs), puis republication de la
+base de l'appareil. Les autres appareils adoptent cette base à leur prochaine
+ouverture. **Aucune donnée locale n'est supprimée.**
+
+### Page de connexion
+
+- L'erreur d'initialisation affiche désormais **la cause réelle** au lieu de
+  « vérifiez votre connexion ».
+- `showError` ne casse plus si un identifiant manque, et `Element.animate`
+  n'est plus supposé présent.
+
+### Tests « vraie page »
+
+Nouvelle suite qui charge `index.html` et `app.html` dans un DOM réel
+(jsdom), exécute les scripts dans l'ordre du HTML et vérifie que la page
+s'affiche. C'est ce test qui a révélé les deux bugs ci-dessus.
+
+| Suite | Résultat |
+|---|---|
+| Application, page réelle (jsdom) | **15/15** |
+| Connexion, page réelle (jsdom) | **12/12** |
+| Remise à zéro (3 appareils) | **11/11** |
+| Recherche de la base | **9/9** |
+| Diagnostic | **7/7** |
+| Scénario réel | **9/9** |
+| Synchronisation complète | **29/29** |
+| Nom d'équipe | **5/5** |
+| Non-régression métier | **8/8** |
+| **Total** | **97/97** |
+
+---
+
 ## Version 16 — décembre 2026
 
 ### Réparation automatique de la connexion
