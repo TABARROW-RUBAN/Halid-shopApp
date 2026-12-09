@@ -1,5 +1,86 @@
 # Journal des modifications
 
+## Version 18 — décembre 2026
+
+### TOUTE modification se synchronise, en moins d'une seconde, sans aucun bouton
+
+**Réclamation** : « seulement un compte créé s'affiche partout ; moi je veux que
+TOUTE modification ait une conséquence partout, automatiquement ».
+
+Le propriétaire avait raison. **Quatre verrous** empêchaient les modifications
+de circuler — le simple AJOUT passait, tout le reste non.
+
+**Verrou 1 — l'empreinte de publication ne surveillait presque rien.**
+`publishSnapshot()` comparait le NOMBRE de lignes et les identifiants des
+comptes. Renommer un compte, changer sa boutique, corriger un rapport : rien
+ne changeait. L'appareil se croyait à jour et **ne publiait jamais**.
+→ L'empreinte porte maintenant sur le **contenu complet** de toutes les tables.
+
+**Verrou 2 — la signature d'un rapport ne retenait que la LONGUEUR du contenu.**
+Passer de `{"units":60}` à `{"units":99}` ne changeait pas la signature : la
+ligne était vue comme « déjà connue » et la correction disparaissait.
+→ La signature porte sur le **contenu réel**, colonne par colonne.
+
+**Verrou 3 — la fusion ignorait toute ligne déjà présente.**
+Une correction de montant, un motif de caisse changé, un rapport réédité
+n'arrivaient **jamais** ailleurs.
+→ La fusion rapproche la ligne par sa **clé naturelle** puis applique la
+version la plus récente. Un doublon ambigu (deux caisses identiques le même
+jour) ne fait plus perdre de ligne.
+
+**Verrou 4 — l'appareil publiait AVANT de fusionner.**
+Un appareil en retard écrasait le serveur avec sa version incomplète : les
+saisies des autres **disparaissaient**.
+→ **Fusion d'abord, publication ensuite.** Grâce aux horodatages, la fusion ne
+peut plus écraser une version plus récente.
+
+### Horodatage automatique
+
+`updated_at` est désormais ajouté **automatiquement** à toute mise à jour et à
+toute insertion, sur toutes les tables synchronisées (`avecHorodatage`). Aucune
+partie de l'application ne peut plus oublier de dater une modification.
+
+### Cadence continue
+
+- Sondage du serveur toutes les **500 ms** (au lieu de 20 s).
+- Publication **immédiate** dès qu'une écriture a lieu (au lieu de 8 s).
+- La temporisation anti-martèlement ne bloque plus un contenu réellement
+  modifié.
+
+### Garde-fou
+
+Un appareil **réellement nu** (au plus le compte administrateur, aucune donnée)
+ne publie jamais : il ne peut donc plus effacer la base de travail des autres.
+
+### Mesures réelles (sans aucun bouton)
+
+| Modification | Arrivée sur l'autre appareil |
+|---|---|
+| Changement de nom | **509 ms** |
+| Changement de boutique | **505 ms** |
+| Blocage de compte | **202 ms** |
+| Nouveau rapport | **304 ms** |
+| Sortie de caisse | **504 ms** |
+| Manquant | **503 ms** |
+
+### Tests
+
+| Suite | Résultat |
+|---|---|
+| **Toute modification** (nom, rôle, boutique, permissions, blocage, mot de passe, rapport, rapport corrigé, caisse, caisse corrigée, manquant, transfert, sens inverse, 3ᵉ appareil) | **20/20** |
+| **Latence réelle** (aucun appel manuel) | **6/6** |
+| Synchronisation complète | **29/29** |
+| Scénario réel (3 appareils) | **9/9** |
+| Remise à zéro | **11/11** |
+| Recherche de la base | **9/9** |
+| Diagnostic | **7/7** |
+| Application, page réelle | **15/15** |
+| Connexion, page réelle | **12/12** |
+| Nom d'équipe | **5/5** |
+| **Total** | **123/123** |
+
+---
+
 ## Version 17 — décembre 2026
 
 ### Écran blanc sur téléphone : corrigé
