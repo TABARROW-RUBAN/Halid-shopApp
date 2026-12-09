@@ -310,6 +310,30 @@
     try { refreshSyncCard(); } catch (e) { console.warn('Carte de sync :', e); }
     if (window.HalidCloud) {
       try { HalidCloud.startAuto(); } catch (e) { console.warn('Sync auto :', e); }
+
+      /* AVANT tout affichage de chiffres : on récupère la base en ligne.
+         Un appareil qui ouvre l'application avec une base incomplète (ou
+         neuve) affichait 0 partout alors que les autres travaillaient
+         depuis longtemps. On force donc une synchronisation immédiate,
+         puis on redessine les écrans avec les données reçues. */
+      try {
+        HalidCloud.syncNow({ force: true, silent: true }).then(r => {
+          if (r && (r.received > 0 || Object.keys(r.added || {}).length)) {
+            try {
+              buildNav(); refreshNotifCount();
+              const actif = document.querySelector('.page.active');
+              if (actif) {
+                if (actif.id === 'section-dashboard') loadDash();
+                else if (actif.id === 'section-reports') loadReports();
+                else if (actif.id === 'section-finance') loadFinance();
+                else if (actif.id === 'section-shortages') loadShortages();
+                else if (actif.id === 'section-users') loadUsers();
+                else if (actif.id === 'section-notifications') loadNotifications();
+              }
+            } catch (e) { /* le redessin ne doit rien bloquer */ }
+          }
+        }).catch(() => {});
+      } catch (e) { /* sans conséquence */ }
     }
   }
 
@@ -353,12 +377,19 @@
     $('shShop').innerHTML = opts;
     $('shKindShop').innerHTML = opts;
     /* Par défaut : la boutique de l'utilisateur connecté. Un travailleur ne
-       peut pas la changer ; un administrateur, si. */
+       peut pas la changer ; un administrateur, si — et il peut même choisir
+       « Toutes les boutiques », faute de quoi il ne verrait jamais le travail
+       de l'autre boutique. */
     const admin = can('view_all_reports');
-    restreindreBoutique('finShop', admin);
+    const avecToutes = '<option value="">Toutes les boutiques</option>' + opts;
+    ['finShop', 'shShop'].forEach(id => {
+      if (!$(id)) return;
+      $(id).innerHTML = admin ? avecToutes : opts;
+      $(id).value = admin ? '' : maBoutique();
+      $(id).disabled = !admin;
+    });
     restreindreBoutique('pdfShop', admin);
     restreindreBoutique('cashShop', admin);
-    restreindreBoutique('shShop', admin);
     restreindreBoutique('shKindShop', admin);
     $('shKind').innerHTML = HalidDB.SHORTAGE_KINDS.map(k => '<option value="' + k.id + '">' + k.label + '</option>').join('');
     $('shCause').innerHTML = HalidDB.SHORTAGE_CAUSES.map(k => '<option value="' + k.id + '">' + k.label + '</option>').join('');
@@ -411,70 +442,170 @@
     return map[type] || map.info;
   }
 
+  /* ------------------------------------------------------------------
+     BOÎTE DE NOTIFICATIONS
+
+     Trois gestes, comme demandé :
+     - APPUI SIMPLE  -> ouvre ce que la notification concerne ;
+     - APPUI LONG (ou clic droit) -> entre en sélection, un ou plusieurs ;
+     - « Tout supprimer » -> vide la boîte pour cet appareil seulement.
+     ------------------------------------------------------------------ */
+  let notifSelection = new Set();
+  let notifModeSelection = false;
+
+  function majBarreSelection() {
+    const bar = $('notifSelectBar');
+    if (!bar) return;
+    bar.style.display = notifModeSelection ? 'block' : 'none';
+    const n = notifSelection.size;
+    $('notifSelCount').textContent = n + ' sélectionnée' + (n > 1 ? 's' : '');
+    $('notifSelDelete').disabled = n === 0;
+  }
+
+  function sortirSelection() {
+    notifModeSelection = false;
+    notifSelection.clear();
+    majBarreSelection();
+    loadNotifications();
+  }
+
   function loadNotifications() {
     const rows = HalidDB.notificationsFor(me);
     if (!rows.length) {
       $('notifList').innerHTML = '<p class="empty">Aucune notification pour le moment.</p>';
+      notifModeSelection = false; notifSelection.clear(); majBarreSelection();
       return;
     }
     $('notifList').innerHTML = rows.map(n => {
       const [icon, bg, fg] = notifIcon(n.type);
       let when = '';
       try { when = new Date(String(n.created_at).replace(' ', 'T') + 'Z').toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }); } catch (e) { when = n.created_at || ''; }
-      return '<div class="notif ' + (n.is_read ? '' : 'unread') + '" data-nid="' + n.id + '">' +
+      const choisi = notifSelection.has(n.id);
+      const cliquable = !!n.link;
+      return '<div class="notif ' + (n.is_read ? '' : 'unread') + (choisi ? ' choisie' : '') + '" data-nid="' + n.id + '"' +
+        (cliquable ? ' data-lien="1"' : '') + ' style="' + (choisi ? 'background:#fdecef;box-shadow:inset 0 0 0 2px var(--red)' : '') + '">' +
+        (notifModeSelection
+          ? '<div class="n-check" style="align-self:center;margin-right:8px"><i class="fas fa-' + (choisi ? 'circle-check' : 'circle') + '" style="color:' + (choisi ? 'var(--red)' : '#bbb') + '"></i></div>'
+          : '') +
         '<div class="n-ico" style="background:' + bg + ';color:' + fg + '"><i class="fas fa-' + icon + '"></i></div>' +
         '<div class="n-body"><b>' + esc(n.title) + '</b><p>' + esc(n.content) + '</p>' +
         '<time>' + esc(when) + (n.shop ? ' · ' + esc(HalidDB.shopLabel(n.shop)) : '') + '</time></div>' +
+        (cliquable && !notifModeSelection ? '<i class="fas fa-chevron-right" style="color:#c3c9d6;align-self:center"></i>' : '') +
         (n.is_read ? '' : '<i class="fas fa-circle" style="color:var(--red);font-size:.5rem;margin-top:6px"></i>') +
         '</div>';
     }).join('');
 
     $('notifList').querySelectorAll('[data-nid]').forEach(el => {
+      const id = +el.dataset.nid;
+
+      /* ---------- APPUI SIMPLE : ouvrir la cible ---------- */
       el.onclick = async () => {
-        const id = +el.dataset.nid;
+        if (notifModeSelection) {
+          /* En mode sélection, un appui coche/décoche. */
+          if (notifSelection.has(id)) notifSelection.delete(id); else notifSelection.add(id);
+          loadNotifications();
+          return;
+        }
         const n = HalidDB.get('SELECT * FROM notifications WHERE id = ?', [id]);
         await HalidDB.markNotificationRead(id, me.id);
-        refreshNotifCount(); buildNav(); loadNotifications();
-        /* Appuyer sur une notification doit CONDUIRE quelque part : au
-           rapport concerné, à la caisse, au manquant. Avant, le clic ne
-           faisait que marquer comme lu — l'utilisateur restait là. */
-        if (n) ouvrirCibleNotification(n.link);
+        refreshNotifCount(); buildNav();
+        if (n && n.link) {
+          /* On laisse le temps à la boîte de se rafraîchir avant de naviguer. */
+          setTimeout(() => ouvrirCibleNotification(n.link), 60);
+        } else {
+          loadNotifications();
+          toast('Cette notification ne mène à aucune fiche.');
+        }
       };
+
+      /* ---------- APPUI LONG / CLIC DROIT : sélectionner ---------- */
+      let minuteur = null;
+      const entrerSelection = (ev) => {
+        if (ev) ev.preventDefault();
+        notifModeSelection = true;
+        notifSelection.add(id);
+        if (navigator.vibrate) { try { navigator.vibrate(25); } catch (e) {} }
+        loadNotifications();
+      };
+      el.addEventListener('touchstart', () => {
+        minuteur = setTimeout(entrerSelection, 420);
+      }, { passive: true });
+      ['touchend', 'touchmove', 'touchcancel'].forEach(ev =>
+        el.addEventListener(ev, () => { if (minuteur) { clearTimeout(minuteur); minuteur = null; } }, { passive: true }));
+      el.addEventListener('contextmenu', entrerSelection);
     });
+
+    majBarreSelection();
   }
 
   /* ------------------------------------------------------------------
      OUVRIR CE QUE DÉSIGNE UNE NOTIFICATION
+
      Un lien de notification a la forme « page » ou « page:référence ».
-     La référence est un identifiant stable (uid) : il fonctionne sur
-     n'importe quel appareil, contrairement aux numéros locaux.
+     La référence est un identifiant stable (uid) : il désigne le même
+     rapport sur n'importe quel appareil, contrairement aux numéros locaux
+     qui diffèrent d'un téléphone à l'autre.
+
+     Cette fonction DOIT rester définie : sans elle, appuyer sur une
+     notification lève une erreur silencieuse et rien ne s'ouvre — ce qui
+     était précisément le défaut signalé.
      ------------------------------------------------------------------ */
   function ouvrirCibleNotification(link) {
     if (!link) { show('notifications'); return; }
-    const [page, ref] = String(link).split(':');
-    if (page === 'reports' && ref) {
-      const r = HalidDB.get('SELECT id FROM reports WHERE uid = ?', [ref]);
-      if (r) { show('reports'); ReportWizard.detail(r.id); return; }
+    const morceaux = String(link).split(':');
+    const page = morceaux[0];
+    const ref = morceaux[1] || '';
+
+    /* Un rapport : on ouvre SA fiche. */
+    if (page === 'reports') {
       show('reports');
-      toast('Ce rapport n\'est pas encore arrivé sur cet appareil.');
+      if (ref) {
+        const r = HalidDB.get('SELECT id FROM reports WHERE uid = ?', [ref]);
+        if (r) { ReportWizard.detail(r.id); return; }
+        /* Pas encore arrivé ici : on ne laisse pas l'utilisateur devant rien. */
+        toast("Ce rapport n'est pas encore arrivé sur cet appareil. Il apparaîtra en quelques secondes.");
+        return;
+      }
       return;
     }
-    if (page === 'finance' || page === 'shortages' || page === 'reports' || page === 'notifications') {
-      show(page);
-      if (page === 'finance') loadFinance();
-      if (page === 'shortages') loadShortages();
-      return;
-    }
+
+    /* Les autres pages : on y va et on rafraîchit. */
+    if (page === 'finance') { show('finance'); loadFinance(); return; }
+    if (page === 'shortages') { show('shortages'); loadShortages(); return; }
+    if (page === 'users') { show('users'); loadUsers(); return; }
+    if (page === 'profile') { show('profile'); return; }
     show('notifications');
   }
 
-  /* Message du service worker : clic sur une notification alors que
-     l'application était fermée ou en arrière-plan. */
-  if (navigator.serviceWorker && navigator.serviceWorker.addEventListener) {
-    navigator.serviceWorker.addEventListener('message', e => {
-      const d = e.data || {};
-      if (d.type === 'ouvrir') ouvrirCibleNotification(d.page + (d.ref ? ':' + d.ref : ''));
-    });
+  /* Boutons de la boîte de notifications (branchés une seule fois). */
+  function binderNotifs() {
+    if ($('btnSelAll')) $('btnSelAll').onclick = () => {
+      HalidDB.notificationsFor(me).forEach(n => notifSelection.add(n.id));
+      notifModeSelection = true;
+      loadNotifications();
+    };
+    if ($('btnSelCancel')) $('btnSelCancel').onclick = sortirSelection;
+    if ($('btnSelDelete')) $('btnSelDelete').onclick = async () => {
+      const ids = [...notifSelection];
+      if (!ids.length) return;
+      if (!confirm('Supprimer ' + ids.length + ' notification' + (ids.length > 1 ? 's' : '') +
+        ' ?\n\nElles disparaîtront SEULEMENT sur cet appareil. Elles resteront visibles sur les autres.')) return;
+      await HalidDB.supprimerNotifications(ids, me.id);
+      refreshNotifCount(); buildNav();
+      sortirSelection();
+      toast(ids.length + ' notification' + (ids.length > 1 ? 's' : '') + ' supprimée' + (ids.length > 1 ? 's' : '') + ' ici.');
+    };
+    if ($('btnDeleteAllNotifs')) $('btnDeleteAllNotifs').onclick = async () => {
+      const total = HalidDB.notificationsFor(me).length;
+      if (!total) return toast('La boîte est déjà vide.');
+      if (!confirm('Supprimer TOUTES les notifications (' + total + ') ?\n\n' +
+        'Elles disparaîtront SEULEMENT sur cet appareil. Elles resteront visibles sur les autres.')) return;
+      await HalidDB.supprimerToutesNotifications(me.id);
+      refreshNotifCount(); buildNav();
+      sortirSelection();
+      toast('Boîte vidée sur cet appareil.');
+    };
+    if ($('btnMarkAllRead')) $('btnMarkAllRead').onclick = markAllRead;
   }
 
   async function markAllRead() {
@@ -654,7 +785,10 @@
      FINANCE / CAISSE
      ============================================================ */
   function loadFinance() {
-    const shop = $('finShop').value || me.shop;
+    /* L'administrateur voit la caisse des DEUX boutiques : un mouvement de
+       Mutwanga doit apparaître chez lui, sinon il croit que rien n'arrive. */
+    const choixFin = $('finShop') ? $('finShop').value : '';
+    const shop = can('view_all_reports') ? (choixFin || '') : (choixFin || me.shop);
     let from = $('finFrom').value, to = $('finTo').value;
     if (!from) from = addDays(todayStr(), -30);
     if (!to) to = todayStr();
@@ -863,7 +997,14 @@
      MANQUANTS & PERTES
      ============================================================ */
   function loadShortages() {
-    const shop = $('shShop').value || me.shop;
+    /* RÈGLE MÉTIER : l'administrateur voit les manquants des DEUX boutiques.
+       Avant, l'écran se limitait à « sa » boutique : un manquant déclaré à
+       Mutwanga restait invisible pour l'admin suprême de Bulongo — alors
+       qu'il venait d'arriver par la synchronisation. Rien ne manquait dans
+       les données : c'est l'affichage qui filtrait. */
+    const choix = $('shShop') ? $('shShop').value : '';
+    const toutVoir = can('view_all_reports');
+    const shop = toutVoir ? (choix || '') : (choix || me.shop);
     let from = $('shFrom').value, to = $('shTo').value;
     if (!from) from = addDays(todayStr(), -30);
     if (!to) to = todayStr();
@@ -1118,17 +1259,43 @@
 
   /* Un administrateur gère LES DEUX boutiques : le choix de boutique ne le
      concerne pas. Seuls les travailleurs sont rattachés à une boutique. */
+  /* ------------------------------------------------------------------
+     LE FORMULAIRE S'ADAPTE AU RÔLE — LISIBLEMENT
+
+     Défaut corrigé : pour un administrateur, les permissions étaient
+     simplement rendues grises, sans explication. L'écran paraissait
+     « cassé ». On cache franchement la liste et on affiche une phrase qui
+     dit pourquoi : un administrateur a tout, il n'y a rien à cocher.
+     ------------------------------------------------------------------ */
   function syncShopField() {
     const role = $('newRole') ? $('newRole').value : 'worker';
     const isAdmin = role === 'admin' || role === 'admin_supreme';
+
+    /* La boutique ne concerne que les travailleurs. */
     if ($('shopField')) $('shopField').style.display = isAdmin ? 'none' : 'block';
     if ($('adminShopInfo')) $('adminShopInfo').style.display = isAdmin ? 'block' : 'none';
-    // L'admin n'a pas besoin de choisir des permissions : il a tout.
-    const permBox = $('permList');
-    if (permBox && permBox.parentElement) {
-      permBox.parentElement.style.opacity = isAdmin ? '.45' : '1';
+
+    /* Les permissions : explicites pour un travailleur, inutiles pour un
+       administrateur (il a tout). */
+    const permBox = $('permBox');
+    const permInfo = $('permAdminInfo');
+    const permLabel = $('permLabel');
+    if (permListEl()) permListEl().style.display = isAdmin ? 'none' : 'block';
+    if (permLabel) permLabel.style.display = isAdmin ? 'none' : 'block';
+    if (permInfo) permInfo.style.display = isAdmin ? 'block' : 'none';
+    if (permBox) permBox.style.opacity = '1';
+
+    /* Le nom du rôle, en clair, pour éviter toute ambiguïté. */
+    const aide = $('roleHelp');
+    if (aide) {
+      aide.textContent = isAdmin
+        ? "Administrateur : voit les deux boutiques, gère les comptes, les caisses et tous les rapports."
+        : "Travailleur : rattaché à une seule boutique, avec les permissions cochées ci-dessous.";
     }
   }
+
+  /** La liste des permissions (son conteneur peut avoir été re-rendu). */
+  function permListEl() { return $('permList'); }
 
   async function saveUser() {
     const btn = $('saveUserBtn');
@@ -1541,7 +1708,7 @@
     $('cashCategory').onchange = refreshBeneficiaryField;
     $('cashShop').onchange = () => { if (!$('beneficiaryBlock').classList.contains('hidden')) refreshBeneficiaryField(); };
     $('saveTransferBtn').onclick = saveTransfer;
-    $('btnMarkAllRead').onclick = markAllRead;
+    binderNotifs();
     $('btnPdfList').onclick = openPdfModal;
     $('btnPdfFinance').onclick = openPdfModal;
     $('pdfGenerateBtn').onclick = generatePdf;

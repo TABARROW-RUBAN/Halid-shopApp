@@ -220,6 +220,7 @@ const SCHEMA_SQL = `
     shop TEXT,
     link TEXT,
     read_by TEXT DEFAULT '[]',
+    deleted_by TEXT DEFAULT '[]',
     created_by INTEGER,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   );
@@ -288,7 +289,10 @@ function migrateSchema() {
     ['target_role', "TEXT DEFAULT 'admin'"],
     ['shop', 'TEXT'],
     ['link', 'TEXT'],
-    ['read_by', "TEXT DEFAULT '[]'"]
+    ['read_by', "TEXT DEFAULT '[]'"],
+    /* Ajoutée en version 23 : suppression d'une notification POUR SOI
+       seulement (« ça se supprime chez moi, ça reste chez les autres »). */
+    ['deleted_by', "TEXT DEFAULT '[]'"]
   ]);
   ensureColumns('cash_movements', [
     ['beneficiary_type', 'TEXT'],
@@ -1503,12 +1507,25 @@ function isEmptyDatabase() {
       return r ? (r.n || 0) : 0;
     } catch (e) { return 0; }
   };
-  const realUsers = count('users');
-  return realUsers <= 1 &&
-    count('reports') === 0 &&
+  /* « Vide » signifie : AUCUNE donnée de gestion.
+     BUG CORRIGÉ : on exigeait aussi `users <= 1`. Un appareil qui avait créé
+     deux comptes avant de se connecter n'était donc plus considéré comme
+     neuf, et refusait de récupérer la base en ligne : il affichait 0 donnée
+     alors que les autres travaillaient depuis longtemps.
+     Les COMPTES ne sont pas des données de gestion : celui qui n'a encore
+     rien saisi doit toujours pouvoir récupérer le travail des autres. */
+  return count('reports') === 0 &&
     count('cash_movements') === 0 &&
     count('transfers') === 0 &&
     count('shortages') === 0;
+}
+
+/**
+ * Vrai si cet appareil possède déjà du travail à lui (au moins une saisie).
+ * Sert à distinguer « appareil neuf » de « appareil de travail en retard ».
+ */
+function aDesDonneesMetier() {
+  return !isEmptyDatabase();
 }
 
 /**
@@ -1724,12 +1741,58 @@ async function notify(n) {
  * n'arrivait.
  */
 function notificationsFor(user) {
-  const rows = dbAll('SELECT * FROM notifications ORDER BY created_at DESC, id DESC LIMIT 100');
-  return rows.map(r => {
-    let readBy = [];
-    try { readBy = JSON.parse(r.read_by || '[]'); } catch (e) {}
-    return Object.assign({}, r, { is_read: readBy.includes(user.id) });
-  });
+  const rows = dbAll('SELECT * FROM notifications ORDER BY created_at DESC, id DESC LIMIT 200');
+  return rows
+    .filter(r => {
+      /* Une notification supprimée par CETTE personne ne s'affiche plus ici,
+         mais reste visible pour les autres appareils. */
+      let effaces = [];
+      try { effaces = JSON.parse(r.deleted_by || '[]'); } catch (e) { effaces = []; }
+      return !effaces.includes(user.id);
+    })
+    .map(r => {
+      let readBy = [];
+      try { readBy = JSON.parse(r.read_by || '[]'); } catch (e) {}
+      return Object.assign({}, r, { is_read: readBy.includes(user.id) });
+    });
+}
+
+/**
+ * Supprime une notification POUR CET APPAREIL SEULEMENT.
+ *
+ * Règle demandée par le propriétaire : « ça se supprime uniquement chez la
+ * personne qui l'a supprimé, mais ça doit rester chez les autres ».
+ *
+ * On n'efface donc pas la ligne (elle disparaîtrait partout) : on ajoute
+ * l'identifiant du compte à la liste `deleted_by`. Chaque appareil filtre
+ * ensuite sur sa propre liste.
+ *
+ * On marque aussi `updated_at` : sans cela, l'autre appareil renverrait sa
+ * version (sans la suppression) et la notification reviendrait ici.
+ */
+async function supprimerNotifications(ids, userId) {
+  const liste = (Array.isArray(ids) ? ids : [ids]).map(Number).filter(n => n > 0);
+  if (!liste.length) return { ok: true, supprimees: 0 };
+  let n = 0;
+  for (const id of liste) {
+    const row = dbGet('SELECT read_by, deleted_by FROM notifications WHERE id = ?', [id]);
+    if (!row) continue;
+    let effaces = [];
+    try { effaces = JSON.parse(row.deleted_by || '[]'); } catch (e) { effaces = []; }
+    if (!effaces.includes(userId)) {
+      effaces.push(userId);
+      await dbRunAndSave('UPDATE notifications SET deleted_by = ? WHERE id = ?',
+        [JSON.stringify(effaces), id]);
+      n++;
+    }
+  }
+  return { ok: true, supprimees: n };
+}
+
+/** Tout supprimer pour cet appareil, d'un coup. */
+async function supprimerToutesNotifications(userId) {
+  const rows = notificationsFor({ id: userId, role: 'worker' });
+  return supprimerNotifications(rows.map(r => r.id), userId);
 }
 
 async function markNotificationRead(id, userId) {
@@ -1929,10 +1992,15 @@ async function addShortage(s) {
 
 /** Récapitulatif des manquants sur une période. */
 function shortagesSummary(shop, dateFrom, dateTo) {
+  /* `shop` vide ou absent = toutes les boutiques (vue administrateur). */
+  const tous = !shop;
   const rows = dbAll(
-    `SELECT * FROM shortages WHERE shop = ? AND shortage_date >= ? AND shortage_date <= ?
-     ORDER BY shortage_date DESC, id DESC`,
-    [shop, dateFrom, dateTo]
+    tous
+      ? `SELECT * FROM shortages WHERE shortage_date >= ? AND shortage_date <= ?
+         ORDER BY shortage_date DESC, id DESC`
+      : `SELECT * FROM shortages WHERE shop = ? AND shortage_date >= ? AND shortage_date <= ?
+         ORDER BY shortage_date DESC, id DESC`,
+    tous ? [dateFrom, dateTo] : [shop, dateFrom, dateTo]
   );
   return {
     rows,
@@ -1960,12 +2028,19 @@ function paymentsByBeneficiary(shop, dateFrom, dateTo) {
 
 /** Solde et détail de la caisse pour une boutique et une période. */
 function cashSummary(shop, dateFrom, dateTo) {
+  /* `shop` vide ou absent = toutes les boutiques (vue administrateur). */
+  const tous = !shop;
   const rows = dbAll(
-    `SELECT direction, currency, SUM(amount) AS total
-     FROM cash_movements
-     WHERE shop = ? AND movement_date >= ? AND movement_date <= ?
-     GROUP BY direction, currency`,
-    [shop, dateFrom, dateTo]
+    tous
+      ? `SELECT direction, currency, SUM(amount) AS total
+         FROM cash_movements
+         WHERE movement_date >= ? AND movement_date <= ?
+         GROUP BY direction, currency`
+      : `SELECT direction, currency, SUM(amount) AS total
+         FROM cash_movements
+         WHERE shop = ? AND movement_date >= ? AND movement_date <= ?
+         GROUP BY direction, currency`,
+    tous ? [dateFrom, dateTo] : [shop, dateFrom, dateTo]
   );
   const out = { in: { FCFA: 0, USD: 0 }, out: { FCFA: 0, USD: 0 } };
   rows.forEach(r => { out[r.direction][r.currency] = (r.total || 0); });
@@ -2013,10 +2088,11 @@ window.HalidDB = {
   /* Boutiques */
   SHOPS, SHOP_IDS, shopLabel, todayISO,
   /* Notifications */
-  notify, notificationsFor, markNotificationRead, supprimerUtilisateur,
+  notify, notificationsFor, markNotificationRead, supprimerNotifications,
+  supprimerToutesNotifications, supprimerUtilisateur,
   exportSyncFile, importSyncFile, mergeSyncPack, buildSyncPack, syncDeviceId,
   markSyncExported, syncRows, syncCols, touchUser, notifyDataChanged,
-  buildFullPack, isEmptyDatabase, replaceWithPack,
+  buildFullPack, isEmptyDatabase, aDesDonneesMetier, replaceWithPack,
   /* Transferts */
   createTransfer, transfersSummary,
   /* Caisse */

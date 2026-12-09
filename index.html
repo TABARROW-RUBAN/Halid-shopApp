@@ -579,9 +579,13 @@
         return;
       }
 
-      setLoading('loginBtn', 'loginBtnText', true);
+      setLoading('loginBtn', 'loginBtnText', true, 'Vérification…');
 
       try {
+        /* On récupère la base en ligne avant de refuser un identifiant :
+           c'est la seule façon d'être sûr que le compte n'existe pas. */
+        await garantirBaseEnLigne();
+
         const res = await HalidDB.authLogin(username, password);
 
         if (!res.ok) {
@@ -609,6 +613,28 @@
         showError('loginError', 'loginErrorText', 'Erreur: ' + (err.message || 'Problème de connexion.'));
         setLoading('loginBtn', 'loginBtnText', false);
       }
+    });
+
+    /* ------------------------------------------------------------------
+       GARANTIE AVANT CONNEXION
+
+       Avant de vérifier l'identifiant, on s'assure que cet appareil possède
+       bien le travail des autres. Sans cela, un appareil neuf — ou dont le
+       chargement initial a échoué (réseau coupé, page fermée trop tôt) —
+       répondait « identifiant introuvable » alors que le compte existait
+       parfaitement. C'est le « nouvel utilisateur qui voit 0 donnée ».
+       ------------------------------------------------------------------ */
+    async function garantirBaseEnLigne() {
+      if (!window.HalidCloud || !HalidCloud.isConfigured()) return null;
+      try { return await HalidCloud.bootstrapIfEmpty(); }
+      catch (e) { console.warn('Récupération avant connexion :', e); return null; }
+    }
+
+    /* On tente aussi la récupération dès que le réseau revient : un appareil
+       ouvert hors ligne se remplit tout seul au retour de la connexion. */
+    window.addEventListener('online', () => {
+      const s = getSession();
+      if (!s || !s.role) garantirBaseEnLigne().catch(() => {});
     });
 
     /* ---------- CHANGE PASSWORD SUBMIT (1ère connexion) ---------- */
