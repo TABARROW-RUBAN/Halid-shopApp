@@ -758,6 +758,11 @@ function nouveauUid() {
  */
 function attribuerUids(force) {
   eventEnsureSchema();
+  /* Toute table synchronisée doit avoir sa colonne uid, même si la migration
+     n'a pas encore tourné sur cet appareil : sans elle, une ligne ancienne
+     partait au serveur SANS identifiant stable et n'en recevait jamais, ce
+     qui la laissait identifiée par son seul contenu (fragile). */
+  SYNC_TABLES.forEach(table => ensureColumns(table, [['uid', 'TEXT']]));
   SYNC_TABLES.forEach(table => {
     try {
       if (!syncCols(table).includes('uid')) return;
@@ -770,7 +775,7 @@ function attribuerUids(force) {
 function garantirUid(table) {
   try {
     if (!SYNC_TABLES.includes(table)) return;
-    if (!syncCols(table).includes('uid')) return;
+    ensureColumns(table, [['uid', 'TEXT']]);
     db.run(`UPDATE ${table} SET uid = lower(hex(randomblob(8))) WHERE uid IS NULL OR uid = ''`);
   } catch (e) { /* sans conséquence */ }
 }
@@ -1393,6 +1398,11 @@ function latestTimestamp() {
 
 function buildFullPack() {
   syncEnsureSchema();
+  /* On publie TOUJOURS des lignes à identité stable : une ligne ancienne
+     (créée avant l'uid, ou reçue d'un appareil pas encore à jour) reçoit son
+     identifiant ici si elle n'en a pas encore. Sans cela elle montait au
+     serveur sans uid et n'en recevait jamais. */
+  try { attribuerUids(); } catch (e) { /* sans conséquence */ }
   const pack = {
     format: 'halid-sync',
     version: 1,

@@ -409,6 +409,8 @@
       ? 'SELECT shop, type, data_json FROM reports WHERE report_date = ?'
       : 'SELECT shop, type, data_json FROM reports WHERE report_date = ? AND shop = ?';
     const rows = HalidDB.all(sql, isAdmin ? [todayStr()] : [todayStr(), me.shop]);
+    /* La carte « Aujourd'hui » ne compte QUE le jour même : on l'écrit
+       clairement, sinon un rapport d'hier semble avoir disparu. */
 
     let units = 0, airtel = 0, fc = 0, usd = 0;
     rows.forEach(r => {
@@ -456,11 +458,52 @@
     return HalidDB.all(sql + ' ORDER BY r.report_date DESC, r.id DESC LIMIT 200', p);
   }
 
+  /** Nombre total de rapports visibles pour moi, toutes dates confondues. */
+  function totalReportsVisibles() {
+    try {
+      const sql = can('view_all_reports')
+        ? 'SELECT COUNT(*) AS n FROM reports'
+        : 'SELECT COUNT(*) AS n FROM reports WHERE user_id = ?';
+      const r = HalidDB.get(sql, can('view_all_reports') ? [] : [me.id]);
+      return (r && r.n) || 0;
+    } catch (e) { return 0; }
+  }
+
+  /** Bandeau d'information au-dessus de la liste (nombre hors période). */
+  function bandeauRapports(total, affiches) {
+    const el = $('reportsHint');
+    if (!el) return;
+    if (total > affiches) {
+      el.style.display = '';
+      el.innerHTML = '<i class="fas fa-circle-info me-1"></i>' + total +
+        ' rapport' + (total > 1 ? 's' : '') + ' au total, ' + affiches + ' affiché' + (affiches > 1 ? 's' : '') +
+        ' sur la période choisie. Appuyez sur <b>Tout</b> pour voir les autres.';
+    } else {
+      el.style.display = 'none';
+    }
+  }
+
   function loadReports() {
     const rows = reportRows();
     const l = $('reportsListContainer');
     if (!rows.length) {
-      l.innerHTML = '<p class="empty">Aucun rapport sur cette période.</p>';
+      /* Un rapport ancien n'apparaît pas parce que la période choisie est
+         « Aujourd'hui » : sans le dire, on croit que le rapport est perdu.
+         On annonce donc combien de rapports existent hors de cette période,
+         avec un bouton pour les montrer. */
+      const total = totalReportsVisibles();
+      l.innerHTML = total > 0
+        ? '<p class="empty">Aucun rapport sur cette période.<br>' +
+          '<b>' + total + '</b> rapport' + (total > 1 ? 's' : '') + ' existe' + (total > 1 ? 'nt' : '') +
+          ' à d\'autres dates. ' +
+          '<button class="btn-ghost" id="btnVoirToutRapports" style="width:auto;display:inline-block;padding:4px 10px">Voir tout</button></p>'
+        : '<p class="empty">Aucun rapport enregistré pour le moment.</p>';
+      const b = $('btnVoirToutRapports');
+      if (b) b.onclick = () => {
+        repPeriod = 'all';
+        document.querySelectorAll('#repPeriodSeg button').forEach(x => x.classList.toggle('on', x.dataset.p === 'all'));
+        loadReports();
+      };
       return;
     }
     l.innerHTML = rows.map(r => {
@@ -479,6 +522,7 @@
 
     l.querySelectorAll('[data-view]').forEach(el => el.onclick = e => { e.stopPropagation(); ReportWizard.detail(el.dataset.view); });
     l.querySelectorAll('[data-pdf]').forEach(el => el.onclick = e => { e.stopPropagation(); downloadReportPdf(el.dataset.pdf); });
+    bandeauRapports(totalReportsVisibles(), rows.length);
   }
 
   /* ---- PDF d'un seul rapport ---- */

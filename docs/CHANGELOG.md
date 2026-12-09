@@ -1,5 +1,59 @@
 # Journal des modifications
 
+## Version 20 — décembre 2026
+
+### « Mes anciens rapports n'apparaissent pas »
+
+Trois causes distinctes, toutes corrigées.
+
+**1. Le filtre cachait les anciens rapports.** L'écran des rapports s'ouvrait
+sur **« Aujourd'hui »**. Un rapport de la semaine dernière était bien enregistré
+et bien synchronisé, mais invisible. La liste affichait « Aucun rapport sur
+cette période », ce qui laissait croire à une perte de données.
+
+Maintenant :
+- un bandeau annonce « **N rapports au total, M affichés** sur la période
+  choisie. Appuyez sur **Tout** pour voir les autres. » ;
+- quand la période ne montre rien, un bouton **Voir tout** apparaît
+  directement dans la liste ;
+- le tableau de bord précise qu'il ne compte que le jour même.
+
+**2. Les lignes anciennes n'avaient pas d'identifiant.** Une ligne créée avant
+la version 19 (ou reçue d'un appareil pas encore à jour) montait au serveur
+**sans `uid`** et n'en recevait jamais : elle restait identifiée par son seul
+contenu, ce qui est fragile. Une marque du propriétaire est désormais attribuée
+systématiquement avant chaque publication (`buildFullPack`).
+
+**3. Un rapport corrigé sur un ancien rapport se propage.** Vérifié : une
+correction sur un rapport de juin arrive sur les autres appareils sans créer
+de doublon.
+
+### Tests — 308/308
+
+Nouveaux tests dans cette version :
+
+| Suite | Résultat |
+|---|---|
+| **Rapports anciens** : faits avant la mise à jour, sans identifiant ; montée au serveur, réception par l'admin, retour vers le travailleur, appareil neuf, correction | **10/10** |
+| **Écran des rapports ouvert pour de vrai** (jsdom) : admin suprême voit les rapports de toutes les boutiques et de toutes les dates, bandeau d'information, bouton « Tout », travailleur ne voit que les siens | **9/9** |
+| Reproduction exacte du téléphone | **13/13** |
+| Application réelle ouverte | **15/15** |
+| Audit complet des fichiers | **116 vérifications** |
+| Autres suites (13) | **145/145** |
+| **TOTAL** | **308/308** |
+
+### Ce qui est vérifié noir sur blanc
+
+- Un travailleur fait un rapport → il apparaît chez l'admin et chez l'admin
+  suprême, **toutes boutiques confondues**.
+- Un admin fait un rapport → l'admin suprême le voit.
+- Un rapport **ancien** (juin) est visible, et l'admin y accède par « Tout ».
+- Un appareil **neuf** reçoit **tous** les rapports, anciens et récents.
+- Aucun doublon après plusieurs synchronisations.
+- Un travailleur ne voit que **ses** rapports.
+
+---
+
 ## Version 19 — décembre 2026
 
 ### Le bug qui bloquait TOUT : « Maximum call stack size exceeded »
