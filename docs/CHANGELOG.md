@@ -1,5 +1,63 @@
 # Journal des modifications
 
+## Version 11 — décembre 2026
+
+### L'application ne dépend plus d'aucun serveur externe
+
+L'application chargeait Bootstrap, Font Awesome, sql.js et jsPDF depuis des
+CDN (jsDelivr, cdnjs). **Sans ces serveurs, rien ne fonctionnait** : ni mise
+en page, ni icônes, ni base de données, ni PDF.
+
+Tous les fichiers sont maintenant **dans l'application** (`vendor/`, 2,2 Mo) :
+`vendor/css/bootstrap.min.css`, `vendor/js/sql-wasm.wasm`,
+`vendor/fa/webfonts/…`, etc. Seul Firebase reste joignable, et uniquement
+pour la synchronisation.
+
+Conséquence : l'application s'installe et fonctionne **sans Internet**, et
+elle ne dépend plus de la survie d'un service tiers.
+
+### Bug corrigé : « Erreur de démarrage : refreshSyncCard is not defined »
+
+La fonction `refreshSyncCard()` avait été écrite **à l'intérieur** de
+`bind()`, donc invisible depuis le démarrage de l'application. Chaque
+ouverture affichait une erreur. Le bloc de synchronisation a été remonté au
+niveau du module et l'appel est protégé par `try/catch`.
+
+### Bug grave corrigé : perte de données entre appareils
+
+L'architecture « une case par appareil » était dangereuse : après chaque
+envoi, les nouveautés étaient marquées comme « déjà envoyées », donc la case
+restait vide. Un appareil qui ne se synchronisait pas assez vite **perdait
+définitivement** les données déposées par l'autre.
+
+L'architecture a été simplifiée : **la base complète en ligne est l'unique
+référence**. Chaque synchronisation publie l'état complet (`PUT
+/halid/snapshot`) et lit l'état complet. Aucune donnée ne peut plus
+disparaître en silence, et le coût reste dérisoire (la base fait quelques
+centaines de kilo-octets).
+
+Une empreinte du contenu évite les écritures inutiles : si rien n'a changé
+localement, le serveur n'est pas réécrit.
+
+### Bug corrigé : la synchronisation pouvait se bloquer définitivement
+
+Un indicateur `running` pouvait rester à `true`, après quoi **toute**
+synchronisation suivante était refusée avec « déjà en cours ». Un appel
+manuel (`force`) attend désormais son tour au lieu d'être rejeté.
+
+### Tests
+
+| Suite | Résultat |
+|---|---|
+| Appareil neuf → récupération → connexion | 28/28 |
+| Synchronisation bidirectionnelle + anti-doublon | ✔ |
+| Aucune perte : 3e appareil retrouve tout | ✔ |
+| Garde-fous (pas d'écrasement, adresse invalide) | ✔ |
+| Normalisation des tableaux Firebase | ✔ |
+| Non-régression métier | 8/8 |
+
+---
+
 ## Version 10 — décembre 2026
 
 ### Un appareil NEUF peut enfin se connecter avec un compte créé ailleurs

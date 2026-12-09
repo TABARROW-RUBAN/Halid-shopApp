@@ -34,6 +34,7 @@
   let running = false;
   let lastPush = 0;
   let lastPublish = 0;
+  let lastFingerprint = '';
   let lastResult = null;
 
   /* ---------------- Réglages enregistrés sur l'appareil ---------------- */
@@ -190,7 +191,13 @@
     return clean;
   }
 
-  /** Dépose la case de cet appareil. Les autres cases ne sont pas touchées. */
+  /**
+   * Dépose la case de cet appareil.
+   * IMPORTANT : on écrit sur `boxes/<APPAREIL>`, et non sur `boxes`.
+   * Firebase REMPLACE tout le nœud visé par un PUT : écrire sur `boxes`
+   * effaçait les cases des autres appareils. C'était un bug grave —
+   * un appareil pouvait faire disparaître les données des autres.
+   */
   async function writeMyBox(box) {
     await httpJson('PUT', pathFor('boxes/' + encodeURIComponent(deviceId())), box);
   }
@@ -204,12 +211,20 @@
    */
   async function publishSnapshot(force) {
     const now = Date.now();
+    if (!navigator.onLine) return { skipped: true, reason: 'hors-ligne' };
     if (!force && now - lastPublish < MIN_PUSH_INTERVAL_MS) {
       return { skipped: true, reason: 'trop-recent' };
     }
-    if (!navigator.onLine) return { skipped: true, reason: 'hors-ligne' };
 
     const pack = HalidDB.buildFullPack();
+
+    /* Empreinte du contenu : si la base locale n'a pas bougé depuis le
+       dernier envoi, réécrire le serveur est inutile. Cela évite de
+       consommer le quota gratuit pour rien. */
+    const fingerprint = JSON.stringify(pack.counts) + '|' + pack.tables.users.map(u => u.id + ':' + u.username).join(',');
+    if (!force && fingerprint === lastFingerprint) {
+      return { skipped: true, reason: 'inchange' };
+    }
     const payload = {
       device: deviceId(),
       updated_at: new Date().toISOString(),
@@ -220,6 +235,7 @@
 
     await httpJson('PUT', pathFor('snapshot'), payload);
     lastPublish = now;
+    lastFingerprint = fingerprint;
     return { published: Object.values(pack.counts).reduce((a, b) => a + b, 0), counts: pack.counts };
   }
 
@@ -266,61 +282,53 @@
   /* ---------------- Synchronisation ---------------- */
 
   /**
-   * Récupère les données des autres appareils et les fusionne.
+   * Récupère la base en ligne et la FUSIONNE dans la base locale.
    * Ne dépose rien : utilisable seule pour un simple rafraîchissement.
+   *
+   * Note d'architecture : on lit l'instantané complet et non les « cases »
+   * par appareil. Les cases étaient vidées après chaque envoi, si bien
+   * qu'un appareil qui ne se synchronisait pas assez vite pouvait perdre
+   * définitivement des données. L'instantané complet est toujours la
+   * totalité de la base : rien ne peut y disparaître en silence.
    */
   async function pullMerge() {
     const me = deviceId();
-    const boxes = await fetchBoxes();
+    const snap = await fetchSnapshot();
 
-    const added = {};
-    let received = 0;
-    let duplicates = 0;
-    const devices = [];
-
-    for (const device of Object.keys(boxes)) {
-      if (device === me) continue;               // ses propres données
-      try {
-        const r = await HalidDB.mergeSyncPack(normalizePack(boxes[device].pack), { silent: true });
-        received += r.totalAdded;
-        duplicates += r.duplicates;
-        Object.keys(r.added).forEach(k => { added[k] = (added[k] || 0) + r.added[k]; });
-        devices.push(device);
-      } catch (e) {
-        console.warn('Paquet ignoré (' + device + ') :', e);
-      }
+    if (!snap.ok) {
+      return { received: 0, duplicates: 0, added: {}, devices: [], deviceCount: 0, empty: true };
     }
 
-    return { received, duplicates, added, devices, deviceCount: Object.keys(boxes).length };
+    const pack = normalizePack(snap.pack);
+    let received = 0, duplicates = 0;
+    const added = {};
+
+    try {
+      const r = await HalidDB.mergeSyncPack(pack, { silent: true });
+      received = r.totalAdded;
+      duplicates = r.duplicates;
+      Object.keys(r.added).forEach(k => { added[k] = r.added[k]; });
+    } catch (e) {
+      console.warn('Fusion de la base en ligne impossible :', e);
+    }
+
+    return {
+      received, duplicates, added,
+      devices: snap.device ? [snap.device] : [],
+      deviceCount: snap.device ? 1 : 0,
+      from: snap.device,
+      updatedAt: snap.updated_at
+    };
   }
 
-  /** Dépose les nouveautés locales. */
+  /**
+   * Publie l'état complet de cet appareil dans la base en ligne.
+   * On ne dépose jamais « que les nouveautés » : le risque de perte est
+   * trop grand. On republie la base entière, qui est petite.
+   */
   async function pushMine(force) {
-    const now = Date.now();
-    if (!force && now - lastPush < MIN_PUSH_INTERVAL_MS) {
-      return { skipped: true, reason: 'trop-recent' };
-    }
-    if (!navigator.onLine) return { skipped: true, reason: 'hors-ligne' };
-
-    const pack = HalidDB.buildSyncPack();
-    const total = Object.values(pack.counts || {}).reduce((a, b) => a + b, 0);
-
-    if (total === 0 && !force) {
-      lastPush = now;
-      return { skipped: true, reason: 'rien-de-neuf', total: 0 };
-    }
-
-    await writeMyBox({
-      device: deviceId(),
-      pack: pack,
-      counts: pack.counts,
-      updated_at: new Date().toISOString(),
-      platform: (navigator.userAgent || '').slice(0, 120)
-    });
-
-    await HalidDB.markSyncExported();
-    lastPush = now;
-    return { sent: total, counts: pack.counts };
+    const res = await publishSnapshot(force);
+    return res.skipped ? { skipped: true, reason: res.reason } : { sent: res.published, counts: res.counts };
   }
 
   /**
@@ -328,7 +336,17 @@
    * @param {Object} [opts] {force:true, silent:true}
    */
   async function syncNow(opts = {}) {
-    if (running) return { skipped: true, reason: 'deja-en-cours' };
+    /* Un appel manuel (bouton « Synchroniser maintenant ») ne doit jamais
+       être refusé sous prétexte qu'une synchronisation automatique tourne.
+       Il attend son tour brièvement, puis s'exécute. */
+    if (running && !opts.force) return { skipped: true, reason: 'deja-en-cours' };
+    if (running && opts.force) {
+      const started = Date.now();
+      while (running && Date.now() - started < 8000) {
+        await new Promise(r => setTimeout(r, 120));
+      }
+      if (running) return { skipped: true, reason: 'deja-en-cours' };
+    }
     if (!isConfigured()) return { skipped: true, reason: 'non-configure' };
 
     running = true;
@@ -349,15 +367,7 @@
       if (pushed.sent) result.sent = pushed.sent;
       result.nothingToSend = !!pushed.skipped;
 
-      /* On republie la base complète pour qu'un appareil neuf puisse
-         retrouver les comptes. C'est peu coûteux : une seule écriture. */
-      try {
-        const pub = await publishSnapshot(opts.force);
-        if (pub.published) result.published = pub.published;
-      } catch (e) {
-        console.warn('Publication de la base :', e);
-        if (!result.error) result.error = explain(e);
-      }
+      result.published = pushed.sent || 0;
 
       result.ok = true;
     } catch (e) {

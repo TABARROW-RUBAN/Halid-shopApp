@@ -5,7 +5,7 @@
      - CDN, images, polices    : cache d'abord
    Un fichier absent ne doit JAMAIS bloquer l'installation.
    ============================================================ */
-const CACHE_VERSION = 'halid-shop-v11';
+const CACHE_VERSION = 'halid-shop-v13';
 
 const CACHE_URLS = [
   './',
@@ -29,12 +29,14 @@ const CACHE_URLS = [
   './image/logo-mark-blanc.png',
   './image/logo-complet-blanc.png',
   './image/logo-texte.png',
-  'https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css',
-  'https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css',
-  'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.wasm',
-  'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'
+  './vendor/css/bootstrap.min.css',
+  './vendor/js/bootstrap.bundle.min.js',
+  './vendor/fa/css/all.min.css',
+  './vendor/fa/webfonts/fa-solid-900.woff2',
+  './vendor/fa/webfonts/fa-regular-400.woff2',
+  './vendor/js/sql-wasm.js',
+  './vendor/js/sql-wasm.wasm',
+  './vendor/js/jspdf.umd.min.js'
 ];
 
 self.addEventListener('install', event => {

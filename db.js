@@ -292,7 +292,8 @@ function migrateSchema() {
 async function initDB() {
   if (db) return db;
   try {
-    SQL = await initSqlJs({ locateFile: file => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/${file}` });
+    // Fichiers servis depuis l'application elle-même : aucune dépendance externe.
+    SQL = await initSqlJs({ locateFile: file => `vendor/js/${file}` });
     const saved = await idbGet(IDB_KEY);
     db = saved ? new SQL.Database(new Uint8Array(saved)) : new SQL.Database();
     db.run(SCHEMA_SQL);
