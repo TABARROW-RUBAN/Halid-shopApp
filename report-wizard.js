@@ -92,7 +92,7 @@
   /* ---------- Définition des rapports (logique reprise de rapport_admin.html) ---------- */
   const TYPES = {
     unites: {
-      label: 'Rapport Unités', icon: 'sim-card', desc: 'Stock, ventes et valeur',
+      label: 'Rapport Unités', short: 'Unités', icon: 'sim-card', desc: 'Stock, ventes et valeur',
       steps: [
         { id: 'stock', title: 'Stock de départ', fields: [
           { k: 'unitType', l: "Type d'unité", t: 'chips', o: ['MV', '20U', '50U'], def: 'MV' },
@@ -122,7 +122,7 @@
       }
     },
     airtel: {
-      label: 'Rapport Airtel Money', icon: 'wallet', desc: 'Espèces, crédits, SIM, commissions',
+      label: 'Rapport Airtel Money', short: 'Airtel Money', icon: 'wallet', desc: 'Espèces, crédits, SIM, commissions',
       steps: [
         { id: 'enc', title: 'Encaissements', fields: [
           { k: 'especeFc', l: 'Espèces', u: 'FCFA', dec: 1 }, { k: 'especeUsd', l: 'Espèces', u: 'USD', dec: 1 },
@@ -336,6 +336,11 @@
       const shop = S.user.shop || 'bulongo';
       await HalidDB.runAndSave('INSERT INTO reports (user_id,shop,type,report_date,data_json,image_blob) VALUES (?,?,?,?,?,?)',
         [S.user.id, shop, S.type, d.date, JSON.stringify(d), S.photo ? S.photo.bytes : null]);
+      /* Référence du rapport qui vient d'être créé : elle voyage avec la
+         notification pour que « appuyer dessus » ouvre ce rapport précis. */
+      const cree = HalidDB.get('SELECT uid FROM reports WHERE user_id = ? AND report_date = ? AND type = ? ORDER BY id DESC LIMIT 1',
+        [S.user.id, d.date, S.type]);
+      const refRapport = cree && cree.uid ? cree.uid : '';
       clearDraft(); S.saved = true; S.saving = false;
 
       // Notification : les administrateurs sont prévenus de chaque rapport.
@@ -346,7 +351,10 @@
             ' (' + HalidDB.shopLabel(shop) + ') — ' + summary({ type: S.type, data_json: JSON.stringify(d) }),
           type: 'report',
           shop: shop,
-          link: 'app.html#reports',
+          /* « reports:<uid> » : la notification sait exactement quel rapport
+             ouvrir, sur n'importe quel appareil (les identifiants locaux
+             diffèrent d'un appareil à l'autre, le uid non). */
+          link: 'reports' + (refRapport ? ':' + refRapport : ''),
           created_by: S.user.id
         });
       } catch (e) { console.warn('Notification non envoyée :', e); }

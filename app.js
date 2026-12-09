@@ -285,9 +285,22 @@
 
     $('btnCreateReport').style.display = can('create_reports') ? 'block' : 'none';
     $('btnNewMovement').style.display = can('manage_finance') ? 'inline-block' : 'none';
-    $('reportsTitle').textContent = can('view_all_reports') ? 'Tous les rapports' : 'Mes rapports';
+    $('reportsTitle').textContent = 'Tous les rapports';
 
     show(can('view_dashboard') ? 'dashboard' : (can('view_own_reports') || can('view_all_reports')) ? 'reports' : 'profile');
+
+    /* Ouverture demandée par une notification (application fermée au moment
+       du clic) : on arrive directement sur le rapport concerné. */
+    try {
+      const q = new URLSearchParams(location.search);
+      const cible = q.get('go');
+      if (cible) setTimeout(() => ouvrirCibleNotification(cible + (q.get('ref') ? ':' + q.get('ref') : '')), 300);
+    } catch (e) { /* paramètre illisible : on reste sur l'accueil */ }
+
+    /* Autorisation des notifications : demandée une seule fois, sans forcer.
+       Sans elle, aucune alerte ne peut prévenir qu'un rapport vient d'être
+       fait sur un autre appareil. */
+    try { demanderNotifications(); } catch (e) { /* sans conséquence */ }
 
     // Tout est prêt : on retire l'écran de démarrage.
     if (window.HalidSplash) window.HalidSplash.ready();
@@ -300,6 +313,37 @@
     }
   }
 
+  /** Demande l'autorisation d'afficher des notifications système. */
+  function demanderNotifications() {
+    const N = window.Notification;
+    if (!N || N.permission !== 'default') return;
+    if (localStorage.getItem('halidNotifAsked') === '1') return;
+    localStorage.setItem('halidNotifAsked', '1');
+    // On attend que la page soit calme : demander pendant le chargement est
+    // souvent refusé d'office par les navigateurs mobiles.
+    setTimeout(() => { try { N.requestPermission(); } catch (e) {} }, 4000);
+  }
+
+  /* ------------------------------------------------------------------
+     LOGIQUE DES BOUTIQUES
+
+     Un travailleur travaille dans UNE boutique : il ne doit pas pouvoir
+     saisir une caisse ou un manquant « pour » l'autre boutique par
+     inadvertance. Seuls les administrateurs (qui voient tout) peuvent
+     choisir. Avant, un travailleur de Mutwanga voyait « Shop Bulongo »
+     sélectionné dans le formulaire de caisse : le chiffre d'affaires
+     partait dans la mauvaise boutique.
+     ------------------------------------------------------------------ */
+  function maBoutique() { return me.shop || 'bulongo'; }
+
+  function restreindreBoutique(idSelect, autoriserChoix) {
+    const el = $(idSelect);
+    if (!el) return;
+    el.value = maBoutique();
+    el.disabled = !autoriserChoix;
+    el.title = autoriserChoix ? '' : 'Votre boutique : ' + HalidDB.shopLabel(maBoutique());
+  }
+
   function fillShopSelects() {
     const opts = HalidDB.SHOPS.map(s => '<option value="' + s.id + '">' + s.label + '</option>').join('');
     $('repShopFilter').innerHTML = '<option value="">Toutes les boutiques</option>' + opts;
@@ -308,12 +352,14 @@
     $('cashShop').innerHTML = opts;
     $('shShop').innerHTML = opts;
     $('shKindShop').innerHTML = opts;
-    // Par défaut : la boutique de l'utilisateur connecté
-    $('finShop').value = me.shop;
-    $('pdfShop').value = me.shop;
-    $('cashShop').value = me.shop;
-    $('shShop').value = me.shop;
-    $('shKindShop').value = me.shop;
+    /* Par défaut : la boutique de l'utilisateur connecté. Un travailleur ne
+       peut pas la changer ; un administrateur, si. */
+    const admin = can('view_all_reports');
+    restreindreBoutique('finShop', admin);
+    restreindreBoutique('pdfShop', admin);
+    restreindreBoutique('cashShop', admin);
+    restreindreBoutique('shShop', admin);
+    restreindreBoutique('shKindShop', admin);
     $('shKind').innerHTML = HalidDB.SHORTAGE_KINDS.map(k => '<option value="' + k.id + '">' + k.label + '</option>').join('');
     $('shCause').innerHTML = HalidDB.SHORTAGE_CAUSES.map(k => '<option value="' + k.id + '">' + k.label + '</option>').join('');
   }
@@ -359,6 +405,7 @@
       cash_out: ['arrow-up', '#fee2e2', '#b91c1c'],
       cash_in: ['arrow-down', '#dcfce7', '#15803d'],
       report: ['file-lines', '#e6f0ff', '#1d4ed8'],
+      shortage: ['triangle-exclamation', '#fef3c7', '#b45309'],
       info: ['bell', '#f1f3f8', '#495468']
     };
     return map[type] || map.info;
@@ -384,9 +431,49 @@
 
     $('notifList').querySelectorAll('[data-nid]').forEach(el => {
       el.onclick = async () => {
-        await HalidDB.markNotificationRead(+el.dataset.nid, me.id);
+        const id = +el.dataset.nid;
+        const n = HalidDB.get('SELECT * FROM notifications WHERE id = ?', [id]);
+        await HalidDB.markNotificationRead(id, me.id);
         refreshNotifCount(); buildNav(); loadNotifications();
+        /* Appuyer sur une notification doit CONDUIRE quelque part : au
+           rapport concerné, à la caisse, au manquant. Avant, le clic ne
+           faisait que marquer comme lu — l'utilisateur restait là. */
+        if (n) ouvrirCibleNotification(n.link);
       };
+    });
+  }
+
+  /* ------------------------------------------------------------------
+     OUVRIR CE QUE DÉSIGNE UNE NOTIFICATION
+     Un lien de notification a la forme « page » ou « page:référence ».
+     La référence est un identifiant stable (uid) : il fonctionne sur
+     n'importe quel appareil, contrairement aux numéros locaux.
+     ------------------------------------------------------------------ */
+  function ouvrirCibleNotification(link) {
+    if (!link) { show('notifications'); return; }
+    const [page, ref] = String(link).split(':');
+    if (page === 'reports' && ref) {
+      const r = HalidDB.get('SELECT id FROM reports WHERE uid = ?', [ref]);
+      if (r) { show('reports'); ReportWizard.detail(r.id); return; }
+      show('reports');
+      toast('Ce rapport n\'est pas encore arrivé sur cet appareil.');
+      return;
+    }
+    if (page === 'finance' || page === 'shortages' || page === 'reports' || page === 'notifications') {
+      show(page);
+      if (page === 'finance') loadFinance();
+      if (page === 'shortages') loadShortages();
+      return;
+    }
+    show('notifications');
+  }
+
+  /* Message du service worker : clic sur une notification alors que
+     l'application était fermée ou en arrière-plan. */
+  if (navigator.serviceWorker && navigator.serviceWorker.addEventListener) {
+    navigator.serviceWorker.addEventListener('message', e => {
+      const d = e.data || {};
+      if (d.type === 'ouvrir') ouvrirCibleNotification(d.page + (d.ref ? ':' + d.ref : ''));
     });
   }
 
@@ -452,8 +539,11 @@
     const shop = $('repShopFilter').value;
     let sql = 'SELECT r.id,r.shop,r.type,r.report_date,r.data_json,u.full_name FROM reports r LEFT JOIN users u ON u.id = r.user_id WHERE r.report_date >= ? AND r.report_date <= ?';
     const p = [range.from, range.to];
-    // Sans « Voir tous les rapports », on ne voit que les siens.
-    if (!can('view_all_reports')) { sql += ' AND r.user_id = ?'; p.push(me.id); }
+    /* RÈGLE MÉTIER : un rapport, quel que soit son auteur, doit être visible
+       par tout le monde. Avant, un travailleur ne voyait que ses propres
+       rapports ; il ne pouvait donc JAMAIS voir ce que faisait l'admin, ni
+       ses collègues — d'où « les rapports ne s'affichent pas partout ».
+       Seul l'admin suprême avait la vision complète. */
     if (shop) { sql += ' AND r.shop = ?'; p.push(shop); }
     return HalidDB.all(sql + ' ORDER BY r.report_date DESC, r.id DESC LIMIT 200', p);
   }
@@ -461,10 +551,7 @@
   /** Nombre total de rapports visibles pour moi, toutes dates confondues. */
   function totalReportsVisibles() {
     try {
-      const sql = can('view_all_reports')
-        ? 'SELECT COUNT(*) AS n FROM reports'
-        : 'SELECT COUNT(*) AS n FROM reports WHERE user_id = ?';
-      const r = HalidDB.get(sql, can('view_all_reports') ? [] : [me.id]);
+      const r = HalidDB.get('SELECT COUNT(*) AS n FROM reports');
       return (r && r.n) || 0;
     } catch (e) { return 0; }
   }
@@ -625,7 +712,9 @@
   }
 
   function openCash() {
-    $('cashShop').value = $('finShop').value || me.shop;
+    /* La caisse est TOUJOURS celle de la boutique où l'on travaille. */
+    $('cashShop').value = maBoutique();
+    $('cashShop').disabled = !can('view_all_reports');
     $('cashAmount').value = '';
     $('cashReason').value = '';
     $('cashRef').value = '';
@@ -718,8 +807,24 @@
   }
 
   function openTransfer() {
-    $('trFrom').value = 'bulongo';
-    $('trTo').value = 'mutwanga';
+    /* Le transfert part TOUJOURS de la boutique où l'on se trouve : c'est
+       la seule logique que le terrain comprend. Un travailleur de Mutwanga
+       qui voit « depuis Bulongo » par défaut risque d'inverser le
+       mouvement. */
+    const ici = me.shop || 'bulongo';
+    const autre = HalidDB.SHOPS.map(s => s.id).find(id => id !== ici) || 'mutwanga';
+    /* BUG CORRIGÉ : chaque liste ne contenait qu'UNE seule boutique dans le
+       HTML (« De » = Bulongo seulement, « Vers » = Mutwanga seulement).
+       Affecter une valeur absente de la liste laissait la liste VIDE, donc
+       le transfert partait avec une boutique vide. On remplit les deux
+       listes avec les deux boutiques. */
+    const opts = HalidDB.SHOPS.map(x => '<option value="' + x.id + '">' + x.label + '</option>').join('');
+    $('trFrom').innerHTML = opts;
+    $('trTo').innerHTML = opts;
+    $('trFrom').value = ici;
+    $('trTo').value = autre;
+    $('trFrom').disabled = false;
+    $('trTo').disabled = false;
     $('trQty').value = '';
     $('trUnitValue').value = '';
     $('trReason').value = '';
@@ -786,7 +891,8 @@
   }
 
   function openShortage() {
-    $('shKindShop').value = $('shShop').value || me.shop;
+    $('shKindShop').value = maBoutique();
+    $('shKindShop').disabled = !can('view_all_reports');
     $('shKind').value = 'unites';
     $('shQty').value = '';
     $('shAmount').value = '';
@@ -1045,6 +1151,19 @@
           [user, name, await HalidDB.hashPassword(pw), role, effectiveShop, effectivePerms, me.id, new Date().toISOString()]);
         toast('Compte créé : ' + user + (roleIsAdmin ? ' — administrateur (les 2 boutiques)' : ' (' + HalidDB.shopLabel(effectiveShop) + ')'));
       }
+      /* La création d'un compte doit être annoncée sur tous les appareils :
+         sans cela, personne ne sait qu'un nouveau collègue existe. */
+      try {
+        await HalidDB.notify({
+          title: 'Compte ' + (edit ? 'modifié' : 'créé'),
+          content: (name || user) + ' (' + user + ') — ' +
+            (roleIsAdmin ? 'administrateur' : 'travailleur · ' + HalidDB.shopLabel(effectiveShop)),
+          type: 'info',
+          shop: effectiveShop,
+          link: 'users',
+          created_by: me.id
+        });
+      } catch (e) { console.warn('Notification non envoyée :', e); }
       M.user.hide();
       loadUsers();
 
@@ -1089,6 +1208,9 @@
       paintMe();
       await HalidDB.runAndSave('UPDATE users SET avatar = ? WHERE id = ?', [me.avatar, me.id]);
       toast('Photo de profil mise à jour !');
+      if (window.HalidCloud && HalidCloud.isConfigured()) {
+        HalidCloud.syncNow({ force: true, silent: true }).catch(() => {});
+      }
     } catch (err) {
       console.error(err);
       toast('Photo non enregistrée : ' + err.message, 'error');
@@ -1558,6 +1680,11 @@
       localStorage.setItem('halidShopCurrentUser', JSON.stringify(s));
       paintMe(); M.name.hide();
       toast('Nom mis à jour !');
+      /* Publication immédiate : le nouveau nom doit apparaître sur les
+         autres appareils sans attendre le cycle suivant. */
+      if (window.HalidCloud && HalidCloud.isConfigured()) {
+        HalidCloud.syncNow({ force: true, silent: true }).catch(() => {});
+      }
     };
     $('rowPwd').onclick = () => {
       ['pwOld', 'pwNew', 'pwNew2'].forEach(i => $(i).value = '');

@@ -1511,26 +1511,62 @@ async function notify(n) {
       n.title,
       n.content,
       n.type || 'info',
-      n.target_role || 'admin',
+      /* « all » par défaut : une notification doit être vue par TOUT LE MONDE
+         (chaque appareil, chaque boutique), pas seulement par les
+         administrateurs. C'était la cause du silence chez les autres. */
+      n.target_role || 'all',
       n.shop || null,
       n.link || null,
       n.created_by || null
     ]
   );
-  // Demande au navigateur d'afficher une notification système si autorisé.
+  /* On renvoie l'identifiant stable : il sert à relier la notification à
+     l'élément concerné (rapport, mouvement de caisse, manquant) pour que
+     « appuyer sur la notification » ouvre la bonne fiche. */
+  const cree = dbGet("SELECT uid FROM notifications WHERE created_by IS ? ORDER BY id DESC LIMIT 1",
+    [n.created_by === undefined ? null : n.created_by]);
+  const link = n.link || '';
+  /* Notification système : c'est elle qui prévient quand l'application est
+     fermée ou en arrière-plan — « tel a fait un rapport ». Sans elle, il
+     fallait ouvrir l'application pour l'apprendre. */
   const N = window.Notification;
   if (N && N.permission === 'granted') {
-    try { new N(n.title, { body: n.content, icon: 'image/icon-192.png' }); }
-    catch (e) { /* certains navigateurs exigent un service worker */ }
+    const options = {
+      body: n.content,
+      icon: 'image/icon-192.png',
+      badge: 'image/icon-192.png',
+      tag: 'halid-' + (n.type || 'info') + '-' + (cree ? cree.uid : Date.now()),
+      /* On garde la notification visible dans le centre de notifications du
+         téléphone : elle ne s'efface pas toute seule au bout de 3 secondes. */
+      requireInteraction: false,
+      data: { link: link }
+    };
+    /* Si un service worker est actif, on passe par lui : la notification
+       survit à la fermeture de l'onglet et le clic ramène dans l'application. */
+    try {
+      if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+        navigator.serviceWorker.ready
+          .then(reg => reg.showNotification(n.title, options))
+          .catch(() => { try { new N(n.title, options); } catch (e) {} });
+      } else {
+        new N(n.title, options);
+      }
+    } catch (e) { /* certains navigateurs exigent un service worker */ }
   }
+  return { uid: cree ? cree.uid : null, link: link };
 }
 
-/** Liste les notifications visibles par un utilisateur donné. */
+/**
+ * Liste les notifications visibles par un utilisateur donné.
+ *
+ * RÈGLE MÉTIER : tout le monde voit tout. Un rapport, une sortie de caisse ou
+ * un manquant, où qu'il soit saisi, doit être signalé sur CHAQUE appareil.
+ * Avant, les notifications étaient marquées « pour les administrateurs » et
+ * les travailleurs ne voyaient donc rien — d'où l'impression que rien
+ * n'arrivait.
+ */
 function notificationsFor(user) {
-  const isAdmin = user.role === 'admin' || user.role === 'admin_supreme';
-  const rows = isAdmin
-    ? dbAll('SELECT * FROM notifications ORDER BY created_at DESC, id DESC LIMIT 50')
-    : dbAll("SELECT * FROM notifications WHERE target_role IS NULL OR target_role = 'all' ORDER BY created_at DESC, id DESC LIMIT 50");
+  const rows = dbAll('SELECT * FROM notifications ORDER BY created_at DESC, id DESC LIMIT 100');
   return rows.map(r => {
     let readBy = [];
     try { readBy = JSON.parse(r.read_by || '[]'); } catch (e) {}
@@ -1571,7 +1607,7 @@ async function createTransfer(t) {
     content: `${qty} × ${t.unit_type || 'MV'} transférées de ${shopLabel(t.from_shop)} vers ${shopLabel(t.to_shop)}.`,
     type: 'transfer',
     shop: t.to_shop,
-    link: 'app.html#finance',
+    link: 'finance',
     created_by: t.created_by
   });
   notifyDataChanged();
@@ -1682,7 +1718,7 @@ async function addCashMovement(m) {
     content: `${shopLabel(m.shop)} — ${cat}${to} : ${amount.toLocaleString('fr-FR')} ${m.currency || 'FCFA'}.`,
     type: m.direction === 'out' ? 'cash_out' : 'cash_in',
     shop: m.shop,
-    link: 'app.html#finance',
+    link: 'finance',
     created_by: m.created_by
   });
   notifyDataChanged();
@@ -1726,7 +1762,7 @@ async function addShortage(s) {
     content: `${shopLabel(s.shop)} — ${label} : ${detail}. Motif : ${String(s.justification).slice(0, 80)}`,
     type: 'shortage',
     shop: s.shop,
-    link: 'app.html#finance',
+    link: 'shortages',
     created_by: s.created_by
   });
   notifyDataChanged();

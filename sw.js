@@ -5,7 +5,7 @@
      - CDN, images, polices    : cache d'abord
    Un fichier absent ne doit JAMAIS bloquer l'installation.
    ============================================================ */
-const CACHE_VERSION = 'halid-shop-v22';
+const CACHE_VERSION = 'halid-shop-v24';
 
 const CACHE_URLS = [
   './',
@@ -96,5 +96,32 @@ self.addEventListener('fetch', event => {
         return res;
       })
       .catch(() => null))
+  );
+});
+
+/* ------------------------------------------------------------------
+   CLIC SUR UNE NOTIFICATION
+
+   Une notification arrivée alors que l'application était fermée doit
+   ramener l'utilisateur directement sur l'élément concerné (le rapport,
+   la sortie de caisse, le manquant) et non sur la page d'accueil.
+   ------------------------------------------------------------------ */
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const cible = (event.notification.data && event.notification.data.link) || 'app.html#notifications';
+  /* « reports:lxxxx » -> page « reports » + référence du rapport. */
+  const [page, ref] = String(cible).split(':');
+  const url = page.endsWith('.html') ? page : 'app.html?go=' + encodeURIComponent(page) + (ref ? '&ref=' + encodeURIComponent(ref) : '');
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
+      for (const c of clients) {
+        if (c.url.indexOf('app.html') !== -1) {
+          c.postMessage({ type: 'ouvrir', page: page, ref: ref || '' });
+          return c.focus();
+        }
+      }
+      return self.clients.openWindow(url);
+    })
   );
 });
