@@ -510,7 +510,22 @@ function dbAll(sql, params = []) {
 async function authLogin(username, password) {
   const ident = (username || '').trim();
   const user = dbGet("SELECT * FROM users WHERE username = ? COLLATE NOCASE", [ident]);
-  if (!user) return { ok: false, error: 'Identifiant introuvable.' };
+  if (!user) {
+    /* Le compte a peut-être été supprimé : son identifiant est conservé dans
+       la trace du nom (`supprime_<identifiant>_<numero>`). Mieux vaut dire
+       « ce compte a été supprimé » que « identifiant introuvable », qui
+       laisse croire à une faute de frappe. */
+    const efface = dbGet(
+      "SELECT id FROM users WHERE deleted_at IS NOT NULL AND (username LIKE ? OR full_name = ?)",
+      ['supprime_' + ident + '_%', ident]);
+    if (efface) return { ok: false, error: 'Ce compte a été supprimé. Voyez votre administrateur.' };
+    return { ok: false, error: 'Identifiant introuvable.' };
+  }
+  /* Un compte supprimé ne doit plus jamais pouvoir entrer, même si son
+     appareil n'a pas encore reçu la suppression. */
+  if (user.deleted_at) {
+    return { ok: false, error: 'Ce compte a été supprimé.' };
+  }
   if (user.status === 'blocked') return { ok: false, error: 'Compte bloqué.' };
   const check = await verifyPassword(password, user.password_hash);
   if (!check.ok) return { ok: false, error: 'Mot de passe incorrect.' };
@@ -1118,6 +1133,12 @@ async function mergeSyncPack(pack, opts = {}) {
     return idRes.length ? idRes[0].values[0][0] : null;
   }
 
+  /* 0. AVANT TOUTE FUSION : chaque ligne locale doit avoir son identité
+     stable. Sans cela, un appareil qui n'a jamais reçu d'uid ne peut pas
+     reconnaître une ligne renommée — un compte supprimé (dont le nom
+     d'utilisateur est libéré) réapparaissait alors en double. */
+  try { attribuerUids(); } catch (e) { /* sans conséquence */ }
+
   /* 1. Les comptes : on rapproche par le nom d'utilisateur. */
   /* Les comptes ne sont pas de simples lignes : ils ont un mot de passe et
      peuvent être MODIFIÉS (nom, permission, blocage) sur n'importe quel
@@ -1126,7 +1147,48 @@ async function mergeSyncPack(pack, opts = {}) {
      l'autre appareil ne le voit pas ». */
   let updatedUsers = 0;
   (pack.tables.users || []).forEach(row => {
-    const existing = dbGet('SELECT id, updated_at, created_at, password_hash FROM users WHERE username = ?', [row.username]);
+    /* Rapprochement par IDENTITÉ STABLE d'abord.
+       Pourquoi : un compte supprimé change de nom d'utilisateur (le nom est
+       libéré). Rapproché par le nom, il ne correspondait plus à la ligne
+       locale — celle-ci restait donc active et le compte continuait de
+       fonctionner, ou pire, un doublon apparaissait. Le uid, lui, ne change
+       jamais : c'est la même ligne, où qu'elle soit et quoi qu'on en fasse. */
+    let existing = null;
+    if (row.uid && syncCols('users').includes('uid')) {
+      existing = dbGet('SELECT id, updated_at, created_at, password_hash FROM users WHERE uid = ?', [row.uid]);
+    }
+    if (!existing) {
+      existing = dbGet('SELECT id, updated_at, created_at, password_hash FROM users WHERE username = ?', [row.username]);
+    }
+    /* 3e chance : le compte a été SUPPRIMÉ ailleurs. Son identifiant est
+       conservé dans la trace `supprime_<identifiant>_<numero>` — c'est par
+       là qu'on retrouve la même personne, même si son uid a été recalculé
+       et même si son nom d'utilisateur a été libéré. Sans cette recherche,
+       la suppression d'un appareil et la version active d'un autre
+       donnaient DEUX lignes : le compte semblait revenir. */
+    if (!existing && row.deleted_at) {
+      const m = String(row.username || '').match(/^supprime_(.+)_\d+$/);
+      const ancienIdent = m ? m[1] : null;
+      if (ancienIdent) {
+        existing = dbGet(
+          "SELECT id, updated_at, created_at, password_hash FROM users WHERE username = ? COLLATE NOCASE AND deleted_at IS NULL",
+          [ancienIdent]);
+      }
+      if (!existing) {
+        existing = dbGet(
+          "SELECT id, updated_at, created_at, password_hash FROM users WHERE username = ?",
+          [row.username]);
+      }
+    }
+    /* Simétriquement : une version ACTIVE arrive alors que nous avons déjà la
+       trace de suppression de la même personne. On rapproche pour que la
+       suppression l'emporte, au lieu de créer un second compte. */
+    if (!existing) {
+      const trace = dbGet(
+        "SELECT id, updated_at, created_at, password_hash FROM users WHERE deleted_at IS NOT NULL AND username LIKE ?",
+        ['supprime_' + String(row.username || '') + '_%']);
+      if (trace) existing = trace;
+    }
 
     if (!existing) {
       const newId = insertRow('users', row);
@@ -1142,11 +1204,19 @@ async function mergeSyncPack(pack, opts = {}) {
 
     /* On applique la version distante seulement si elle est plus récente. */
     if (theirs && theirs > mine) {
+      /* Garde-fou : une suppression ne doit JAMAIS être annulée par une
+         version plus ancienne d'un autre appareil. Si cette ligne locale est
+         déjà supprimée, on n'applique que les changements qui maintiennent
+         la suppression. */
+      if (existing.deleted_at && !row.deleted_at) {
+        /* Version distante antérieure à la suppression : on ignore. */
+        return;
+      }
       const cols = syncCols('users');
       const sets = [];
       const vals = [];
       ['full_name', 'role', 'shop', 'status', 'permissions', 'must_change_password',
-       'avatar', 'updated_at', 'deleted_at'].forEach(k => {
+       'avatar', 'updated_at', 'deleted_at', 'username'].forEach(k => {
         if (!cols.includes(k)) return;
         if (row[k] === undefined) return;
         sets.push(k + ' = ?');
@@ -1499,6 +1569,94 @@ function countStats() {
 /* ============================================================
    NOTIFICATIONS — alimente la boîte de notifications
    ============================================================ */
+/* ============================================================
+   SUPPRESSION D'UN COMPTE
+   ============================================================ */
+/**
+ * Supprime définitivement un compte.
+ *
+ * Un compte supprimé disparaît de la liste et ne peut plus se connecter,
+ * sur TOUS les appareils.
+ *
+ * On ne détruit PAS la ligne de la base : les rapports, les caisses et les
+ * manquants y font référence. Effacer la ligne ferait perdre la trace de
+ * « qui a fait quoi » — c'est justement ce que l'application doit garantir.
+ * On la marque donc supprimée (deleted_at renseigné, compte vidé), et la
+ * synchronisation considère cette marque comme la version la plus récente :
+ * le compte ne « revient » pas depuis un appareil qui l'avait encore.
+ *
+ * Les rapports et l'historique de la personne restent donc consultables,
+ * sauf si l'appelant demande explicitement leur effacement.
+ *
+ * @param {number} id      identifiant local du compte
+ * @param {number} parId   identifiant de celui qui supprime
+ * @param {{effacerHistorique?:boolean}} opts
+ */
+async function supprimerUtilisateur(id, parId, opts = {}) {
+  const u = dbGet('SELECT * FROM users WHERE id = ?', [id]);
+  if (!u) throw new Error('Ce compte est introuvable.');
+  if (u.role === 'admin_supreme') {
+    throw new Error("L'administrateur suprême ne peut pas être supprimé : c'est lui qui garde le contrôle de l'application.");
+  }
+  if (+id === +parId) {
+    throw new Error('Vous ne pouvez pas supprimer votre propre compte. Demandez à un autre administrateur.');
+  }
+
+  const quand = new Date().toISOString();
+  const nom = u.full_name || u.username;
+
+  /* Le nom d'utilisateur est libéré : il pourra être réattribué à quelqu'un
+     d'autre. On conserve une trace lisible de l'ancien identifiant. */
+  const ancien = u.username;
+
+  /* On n'invente pas un nouveau statut : la base refuserait (contrainte
+     CHECK). La suppression est marquée par `deleted_at`, qui ne change
+     jamais et que la synchronisation transporte partout. Le statut passe à
+     « blocked » pour que la connexion soit refusée même par un appareil qui
+     ne lirait que le statut. */
+  await dbRunAndSave(
+    `UPDATE users SET
+       status = 'blocked',
+       deleted_at = ?,
+       updated_at = ?,
+       username = ?,
+       password_hash = '',
+       avatar = NULL,
+       permissions = '[]',
+       must_change_password = 0,
+       full_name = ?
+     WHERE id = ?`,
+    [quand, quand, 'supprime_' + ancien + '_' + id, nom + ' (compte supprimé)', id]
+  );
+
+  if (opts.effacerHistorique) {
+    /* Effacement demandé explicitement : les écritures de cette personne
+       sont retirées. Les totaux de caisse changent donc : c'est voulu. */
+    for (const t of ['reports', 'transfers', 'cash_movements', 'shortages']) {
+      try {
+        const col = t === 'reports' ? 'user_id' : 'created_by';
+        db.run(`DELETE FROM ${t} WHERE ${col} = ?`, [id]);
+      } catch (e) { /* colonne absente : sans conséquence */ }
+    }
+  }
+
+  try {
+    await notify({
+      title: 'Compte supprimé',
+      content: nom + ' (' + ancien + ') a été supprimé définitivement' +
+        (opts.effacerHistorique ? ', avec tout son historique' : ', son historique est conservé') + '.',
+      type: 'info',
+      shop: u.shop,
+      link: 'users',
+      created_by: parId
+    });
+  } catch (e) { /* la notification ne doit pas empêcher la suppression */ }
+
+  await persistDB();
+  notifyDataChanged();
+  return { ok: true, nom: nom };
+}
+
 /**
  * Enregistre une notification et prévient les administrateurs.
  * @param {{title:string, content:string, type?:string, target_role?:string, shop?:string, link?:string, created_by?:number}} n
@@ -1855,7 +2013,7 @@ window.HalidDB = {
   /* Boutiques */
   SHOPS, SHOP_IDS, shopLabel, todayISO,
   /* Notifications */
-  notify, notificationsFor, markNotificationRead,
+  notify, notificationsFor, markNotificationRead, supprimerUtilisateur,
   exportSyncFile, importSyncFile, mergeSyncPack, buildSyncPack, syncDeviceId,
   markSyncExported, syncRows, syncCols, touchUser, notifyDataChanged,
   buildFullPack, isEmptyDatabase, replaceWithPack,

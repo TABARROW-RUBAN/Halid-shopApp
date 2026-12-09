@@ -1047,9 +1047,16 @@
 
   function loadUsers() {
     if (!can('manage_users')) return;
-    let sql = "SELECT * FROM users ORDER BY CASE role WHEN 'admin_supreme' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, full_name";
+    /* Les comptes supprimés ne figurent plus dans la liste, sur aucun
+       appareil. Leur ligne reste en base uniquement pour que l'historique
+       (rapports, caisses) garde le nom de son auteur. */
+    let sql = "SELECT * FROM users WHERE deleted_at IS NULL " +
+      "ORDER BY CASE role WHEN 'admin_supreme' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, full_name";
     const p = [];
-    if (userShopFilter) { sql = 'SELECT * FROM users WHERE shop = ? ORDER BY full_name'; p.push(userShopFilter); }
+    if (userShopFilter) {
+      sql = "SELECT * FROM users WHERE shop = ? AND deleted_at IS NULL ORDER BY full_name";
+      p.push(userShopFilter);
+    }
     const rows = HalidDB.all(sql, p);
     $('usersListContainer').innerHTML = rows.length ? rows.map(u => {
       const editable = u.role !== 'admin_supreme' && u.id !== me.id && (isSupreme() || u.role === 'worker');
@@ -1092,6 +1099,20 @@
         ? '<i class="fas fa-lock-open me-1"></i>Débloquer ce compte'
         : '<i class="fas fa-ban me-1"></i>Bloquer ce compte';
     }
+
+    /* Suppression définitive : réservée à l'administrateur suprême, et
+       jamais sur son propre compte ni sur lui-même. */
+    const del = $('deleteUser'), opts = $('deleteOpts'), hint = $('deleteHint');
+    const peutSupprimer = edit && isSupreme() && u.role !== 'admin_supreme' && u.id !== me.id;
+    del.style.display = peutSupprimer ? 'block' : 'none';
+    opts.style.display = peutSupprimer ? 'block' : 'none';
+    hint.style.display = peutSupprimer ? 'block' : 'none';
+    if (peutSupprimer) {
+      del.dataset.id = u.id;
+      del.dataset.nom = u.full_name || u.username;
+      $('deleteHistory').checked = false;
+    }
+
     M.user.show();
   }
 
@@ -1716,6 +1737,45 @@
       await HalidDB.runAndSave('UPDATE users SET status=? WHERE id=?', [next, b.dataset.id]);
       M.user.hide(); loadUsers();
       toast(next === 'blocked' ? 'Compte bloqué.' : 'Compte débloqué.');
+    });
+
+    /* ---------- Suppression définitive d'un compte ---------- */
+    document.addEventListener('click', async e => {
+      const b = e.target.closest('#deleteUser');
+      if (!b) return;
+      const id = +b.dataset.id;
+      const nom = b.dataset.nom || 'ce compte';
+      const effacer = $('deleteHistory') && $('deleteHistory').checked;
+
+      /* Double confirmation : l'action est irréversible. */
+      const premier = confirm(
+        'SUPPRIMER DÉFINITIVEMENT « ' + nom + ' » ?\n\n' +
+        'Ce compte ne pourra plus se connecter, sur aucun appareil.\n' +
+        (effacer
+          ? '⚠️ Son historique sera AUSSI effacé : ses rapports et opérations disparaîtront, et les totaux de caisse changeront.'
+          : 'Ses rapports et opérations resteront consultables.'));
+      if (!premier) return;
+      const second = confirm('Dernière vérification : supprimer « ' + nom + ' » maintenant ?');
+      if (!second) return;
+
+      b.disabled = true;
+      try {
+        await HalidDB.supprimerUtilisateur(id, me.id, { effacerHistorique: effacer });
+        M.user.hide();
+        loadUsers();
+        if ($('section-reports').classList.contains('active')) loadReports();
+        if ($('section-dashboard').classList.contains('active')) loadDash();
+        if ($('section-finance').classList.contains('active')) loadFinance();
+        refreshNotifCount(); buildNav();
+        toast('Compte supprimé : ' + nom);
+        /* Publication immédiate : la suppression doit être connue des autres
+           appareils tout de suite, sinon le compte pourrait réapparaître. */
+        if (window.HalidCloud && HalidCloud.isConfigured()) {
+          HalidCloud.syncNow({ force: true, silent: true }).catch(() => {});
+        }
+      } catch (err) {
+        toast(err.message || 'Suppression impossible.', 'error');
+      } finally { b.disabled = false; }
     });
   }
 
