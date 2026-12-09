@@ -422,6 +422,310 @@ async function importDBFile(file) {
   return { ok: true, stats: countStats() };
 }
 
+/* ============================================================
+   SYNCHRONISATION ENTRE APPAREILS (fusion)
+   ------------------------------------------------------------
+   Chaque appareil garde sa base. Le transfert se fait par un
+   fichier de synchronisation qui contient seulement les
+   NOUVEAUTÉS depuis le dernier envoi.
+
+   À la réception, les données ne sont pas écrasées : elles sont
+   FUSIONNÉES. Une ligne déjà présente est ignorée ; une ligne
+   inconnue est ajoutée. On peut donc envoyer dans les deux sens
+   sans jamais rien perdre.
+
+   Limite assumée : ce n'est pas automatique, il faut appuyer
+   sur un bouton. Une vraie synchronisation instantanée exige un
+   serveur.
+   ============================================================ */
+
+/* Tables concernées par la synchronisation, dans l'ordre des dépendances
+   (les comptes d'abord, car les autres lignes y font référence). */
+const SYNC_TABLES = ['users', 'reports', 'transfers', 'cash_movements', 'shortages', 'notifications'];
+
+function syncEnsureSchema() {
+  db.run(`CREATE TABLE IF NOT EXISTS sync_log (
+    row_key TEXT PRIMARY KEY,
+    exported_at TEXT DEFAULT CURRENT_TIMESTAMP
+  )`);
+}
+
+/** Colonnes réelles d'une table (survit aux évolutions du schéma). */
+function syncCols(table) {
+  const r = db.exec(`PRAGMA table_info(${table})`);
+  return r.length ? r[0].values.map(v => v[1]) : [];
+}
+
+/** Identifiant stable de l'appareil, conservé dans la table config. */
+function syncDeviceId() {
+  syncEnsureSchema();
+  let id = dbGet("SELECT value FROM config WHERE key = 'device_id'");
+  if (!id) {
+    const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
+    const stamp = new Date().toISOString().slice(0, 10);
+    id = 'APP-' + stamp.replace(/-/g, '') + '-' + rand;
+    db.run("INSERT OR REPLACE INTO config (key, value) VALUES ('device_id', ?)", [id]);
+    persistDB();
+  }
+  return id;
+}
+
+/** Clé qui identifie une ligne de façon unique et stable (pas l'id, qui diffère entre appareils). */
+function syncSignature(table, row) {
+  const j = v => (v === null || v === undefined ? '' : String(v));
+  switch (table) {
+    case 'users':
+      return 'users:' + j(row.username);
+    case 'reports':
+      return 'reports:' + [j(row.shop), j(row.type), j(row.report_date), j(row.created_at), j(row.data_json).length].join('|');
+    case 'transfers':
+      return 'transfers:' + [j(row.from_shop), j(row.to_shop), j(row.unit_type), j(row.quantity), j(row.transfer_date), j(row.created_at)].join('|');
+    case 'cash_movements':
+      return 'cash:' + [j(row.shop), j(row.direction), j(row.category), j(row.amount), j(row.currency), j(row.movement_date), j(row.created_at), j(row.reason)].join('|');
+    case 'shortages':
+      return 'shortages:' + [j(row.shop), j(row.shortage_date), j(row.kind), j(row.quantity), j(row.amount), j(row.justification), j(row.created_at)].join('|');
+    case 'notifications':
+      return 'notif:' + [j(row.title), j(row.created_at), j(row.content)].join('|');
+    default:
+      return table + ':' + JSON.stringify(row);
+  }
+}
+
+/** Lit toutes les lignes d'une table sous forme d'objets simples. */
+function syncRows(table) {
+  const res = db.exec(`SELECT * FROM ${table}`);
+  if (!res.length) return [];
+  const cols = res[0].columns;
+  return res[0].values.map(vals => {
+    const o = {};
+    cols.forEach((c, i) => {
+      let v = vals[i];
+      // Les photos (BLOB) ne peuvent pas aller dans un fichier JSON.
+      if (v instanceof Uint8Array) {
+        o[c] = '__BLOB__' + (v.length > 300000 ? '@trop-lourd' : '@' + btoa(String.fromCharCode.apply(null, v.slice(0, v.length))));
+        v = o[c];
+      }
+      o[c] = v;
+    });
+    return o;
+  });
+}
+
+/* ------------------------------------------------------------------
+   ENVOI : construit un fichier avec les nouveautés de CET appareil
+   ------------------------------------------------------------------ */
+
+/**
+ * Prépare le fichier de synchronisation des nouveautés.
+ * Les comptes sont TOUJOURS inclus (table minuscule) : c'est ce qui permet
+ * de relier correctement les rapports à leur auteur sur l'autre appareil.
+ * @returns {Object} le contenu à écrire dans le fichier
+ */
+function buildSyncPack() {
+  syncEnsureSchema();
+  const device = syncDeviceId();
+  const pack = {
+    format: 'halid-sync',
+    version: 1,
+    device: device,
+    exported_at: new Date().toISOString(),
+    tables: {},
+    counts: {}
+  };
+
+  SYNC_TABLES.forEach(table => {
+    const rows = syncRows(table);
+    const alwaysInclude = table === 'users';
+    const fresh = [];
+
+    rows.forEach(row => {
+      const key = syncSignature(table, row);
+      if (alwaysInclude) { fresh.push(row); return; }
+      const already = dbGet('SELECT row_key FROM sync_log WHERE row_key = ?', [key]);
+      if (!already) fresh.push(row);
+    });
+
+    pack.tables[table] = fresh;
+    pack.counts[table] = fresh.length;
+  });
+
+  return pack;
+}
+
+/**
+ * Marque les lignes envoyées comme déjà exportées, pour ne pas les renvoyer
+ * au prochain envoi (le fichier reste donc petit).
+ */
+async function markSyncExported() {
+  syncEnsureSchema();
+  SYNC_TABLES.forEach(table => {
+    if (table === 'users') return;
+    syncRows(table).forEach(row => {
+      const key = syncSignature(table, row);
+      try {
+        db.run('INSERT OR IGNORE INTO sync_log (row_key, exported_at) VALUES (?, ?)',
+          [key, new Date().toISOString()]);
+      } catch (e) { /* une clé déjà notée n'est pas une erreur */ }
+    });
+  });
+  await persistDB();
+}
+
+/** Exporte les nouveautés dans un fichier que l'on peut envoyer à l'autre appareil. */
+async function exportSyncFile() {
+  const pack = buildSyncPack();
+  const total = Object.values(pack.counts).reduce((a, b) => a + b, 0);
+  await markSyncExported();
+
+  const blob = new Blob([JSON.stringify(pack)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+  a.href = url;
+  a.download = `halid_sync_${stamp}.halidsync`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+  return { total, counts: pack.counts, device: pack.device };
+}
+
+/* ------------------------------------------------------------------
+   RÉCEPTION : fusionne un fichier venu d'un autre appareil
+   ------------------------------------------------------------------ */
+
+function syncDecodeBlob(value) {
+  if (typeof value !== 'string' || value.slice(0, 8) !== '__BLOB__') return value;
+  const payload = value.slice(8);
+  if (payload === '@trop-lourd') return null;
+  if (payload[0] !== '@') return value;
+  const bin = atob(payload.slice(1));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/**
+ * Fusionne un fichier de synchronisation dans la base locale.
+ * Rien n'est jamais supprimé : on ajoute seulement ce qui manque.
+ * @param {File} file
+ */
+async function importSyncFile(file) {
+  if (!file) throw new Error('Aucun fichier sélectionné.');
+
+  const text = await file.text();
+  let pack;
+  try { pack = JSON.parse(text); }
+  catch (e) { throw new Error('Ce fichier n est pas un fichier de synchronisation Halid Shop.'); }
+
+  if (!pack || pack.format !== 'halid-sync' || !pack.tables) {
+    throw new Error('Ce fichier n est pas un fichier de synchronisation Halid Shop.');
+  }
+
+  syncEnsureSchema();
+
+  /* Correspondance entre les identifiants de comptes de l'autre appareil
+     et les nôtres : sans cela un rapport pointerait vers le mauvais auteur. */
+  const userMap = {};
+  const reportMap = {};
+  const added = {};
+  let duplicates = 0;
+
+  function localUserId(remoteId) {
+    if (remoteId === null || remoteId === undefined) return null;
+    return userMap[remoteId] !== undefined ? userMap[remoteId] : remoteId;
+  }
+
+  /* Entièrement synchrone : dbRun/db.exec le sont. Ne jamais la rendre async,
+     sinon elle renverrait une Promise à la place du nouvel identifiant. */
+  function insertRow(table, row) {
+    const cols = syncCols(table);
+    const pick = {};
+    Object.keys(row).forEach(k => {
+      if (k === 'id') return;                 // l'id local est attribué par SQLite
+      if (!cols.includes(k)) return;          // colonne inconnue de cette version
+      let v = syncDecodeBlob(row[k]);
+      if (k === 'user_id' || k === 'created_by') v = localUserId(v);
+      if (k === 'report_id' && v != null) v = reportMap[v] !== undefined ? reportMap[v] : null;
+      pick[k] = v;
+    });
+    const names = Object.keys(pick);
+    const sql = `INSERT INTO ${table} (${names.join(',')}) VALUES (${names.map(() => '?').join(',')})`;
+    db.run(sql, names.map(n => pick[n]));
+    const idRes = db.exec('SELECT last_insert_rowid() AS id');
+    return idRes.length ? idRes[0].values[0][0] : null;
+  }
+
+  /* 1. Les comptes : on rapproche par le nom d'utilisateur. */
+  (pack.tables.users || []).forEach(row => {
+    const existing = dbGet('SELECT id FROM users WHERE username = ?', [row.username]);
+    if (existing) {
+      userMap[row.id] = existing.id;
+    } else {
+      const newId = insertRow('users', row);
+      userMap[row.id] = newId;
+      added.users = (added.users || 0) + 1;
+    }
+  });
+
+  /* 2. Les autres tables, une par une, dans l'ordre. */
+  const others = SYNC_TABLES.filter(t => t !== 'users');
+  for (const table of others) {
+    const rows = pack.tables[table] || [];
+
+    /* Le rapport ne porte pas l'utilisateur dans sa signature : deux appareils
+       peuvent avoir numéroté les comptes différemment. */
+    const signatureOf = r => {
+      const copy = Object.assign({}, r);
+      if (table === 'reports') copy.user_id = null;
+      return syncSignature(table, copy);
+    };
+
+    // Signatures déjà présentes localement, calculées une seule fois.
+    const known = new Set(syncRows(table).map(signatureOf));
+    const noteReceived = key => {
+      try {
+        db.run('INSERT OR IGNORE INTO sync_log (row_key, exported_at) VALUES (?, ?)',
+          [key, new Date().toISOString()]);
+      } catch (e) { /* déjà notée : sans conséquence */ }
+    };
+
+    for (const row of rows) {
+      const key = signatureOf(row);
+      // Déjà connue ici : on la note pour ne pas la renvoyer en écho.
+      if (known.has(key)) { duplicates++; noteReceived(key); continue; }
+      known.add(key);   // évite aussi les doublons à l'intérieur du fichier
+
+      const newId = insertRow(table, row);
+      added[table] = (added[table] || 0) + 1;
+      noteReceived(key);
+      if (table === 'reports' && row.id != null) reportMap[row.id] = newId;
+    }
+  }
+
+  // Notifie la fusion pour que l'activité reste traçable.
+  const totalAdded = Object.values(added).reduce((a, b) => a + b, 0);
+  if (totalAdded > 0) {
+    try {
+      db.run(`INSERT INTO notifications (title, content, type, target_role, shop)
+              VALUES (?, ?, 'info', 'admin_supreme', NULL)`,
+        ['Synchronisation reçue',
+         totalAdded + ' élément(s) reçu(s) de l appareil ' + (pack.device || 'inconnu') + '.']);
+    } catch (e) { /* la notification est un plus, jamais un blocage */ }
+  }
+
+  await persistDB();
+
+  return {
+    ok: true,
+    added: added,
+    totalAdded: totalAdded,
+    duplicates: duplicates,
+    device: pack.device || 'inconnu',
+    exportedAt: pack.exported_at || '',
+    stats: countStats()
+  };
+}
+
 /** Petites statistiques, pour rassurer l'utilisateur après un import. */
 function countStats() {
   const one = (sql) => {
@@ -757,6 +1061,7 @@ window.HalidDB = {
   SHOPS, SHOP_IDS, shopLabel, todayISO,
   /* Notifications */
   notify, notificationsFor, markNotificationRead,
+  exportSyncFile, importSyncFile, buildSyncPack, syncDeviceId,
   /* Transferts */
   createTransfer, transfersSummary,
   /* Caisse */

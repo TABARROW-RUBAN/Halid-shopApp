@@ -168,6 +168,46 @@
     return { ok: true, accepted: !!(choice && choice.outcome === 'accepted') };
   }
 
+  /* ============================================================
+     5. BLOCAGE DU ZOOM
+     `user-scalable=no` suffit sur Android, mais Safari sur iPhone
+     l'ignore : il faut aussi bloquer les gestes à deux doigts et le
+     double-tap. Sans cela l'écran se déforme et l'interface devient
+     inutilisable.
+     ============================================================ */
+  function blockZoom() {
+    // Gestes de pincement iOS
+    ['gesturestart', 'gesturechange', 'gestureend'].forEach(evt => {
+      document.addEventListener(evt, e => e.preventDefault(), { passive: false });
+    });
+
+    // Défilement élastique de la page qui déclenche le zoom sur iOS
+    document.addEventListener('touchmove', e => {
+      if (e.touches && e.touches.length > 1) e.preventDefault();
+    }, { passive: false });
+
+    // Double-tap : on l'annule (mais pas sur un champ de saisie)
+    let lastTap = 0;
+    document.addEventListener('touchend', e => {
+      const now = Date.now();
+      if (now - lastTap < 300) {
+        const t = e.target;
+        const tag = t && t.tagName ? t.tagName.toLowerCase() : '';
+        if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') {
+          e.preventDefault();
+        }
+      }
+      lastTap = now;
+    }, { passive: false });
+
+    // Safari desktop : Cmd/Ctrl + molette
+    document.addEventListener('wheel', e => {
+      if (e.ctrlKey) e.preventDefault();
+    }, { passive: false });
+  }
+
+  try { blockZoom(); } catch (e) { /* le zoom est un confort, jamais un blocage */ }
+
   window.HalidSplash = {
     hide: hideSplash,
     isStandalone,

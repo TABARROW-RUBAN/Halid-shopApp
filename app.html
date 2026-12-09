@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 <meta name="theme-color" content="#ed1c24" />
 <title>Halid Shop</title>
   <link rel="manifest" href="manifest.json" />
@@ -275,8 +275,16 @@
       <button class="row-i" id="rowPwd"><i class="fas fa-key"></i>Mot de passe<i class="fas fa-chevron-right chev"></i></button>
       <button class="row-i" id="rowRemove"><i class="far fa-trash-can"></i>Supprimer la photo<i class="fas fa-chevron-right chev"></i></button>
       <button class="row-i" id="rowInstall" style="display:none"><i class="fas fa-mobile-screen-button"></i>Installer l'application<i class="fas fa-chevron-right chev"></i></button>
-      <button class="row-i" id="rowExport"><i class="fas fa-download"></i>Exporter mes données (.sqlite)<i class="fas fa-chevron-right chev"></i></button>
-      <button class="row-i" id="rowImport"><i class="fas fa-upload"></i>Importer une sauvegarde<i class="fas fa-chevron-right chev"></i></button>
+      <div class="row-hint" id="syncHint">
+        <i class="fas fa-circle-info"></i>
+        Les données restent sur chaque appareil. Ces deux boutons les font
+        circuler : <b>aucune donnée n'est effacée</b>, les nouveautés s'ajoutent.
+      </div>
+      <button class="row-i" id="rowSyncSend"><i class="fas fa-paper-plane"></i>Envoyer mes données à l'autre appareil<i class="fas fa-chevron-right chev"></i></button>
+      <button class="row-i" id="rowSyncReceive"><i class="fas fa-inbox"></i>Recevoir les données de l'autre appareil<i class="fas fa-chevron-right chev"></i></button>
+      <input type="file" id="syncFile" accept=".halidsync,application/json" hidden>
+      <button class="row-i" id="rowExport"><i class="fas fa-download"></i>Sauvegarde complète (.sqlite)<i class="fas fa-chevron-right chev"></i></button>
+      <button class="row-i" id="rowImport"><i class="fas fa-upload"></i>Restaurer une sauvegarde<i class="fas fa-chevron-right chev"></i></button>
       <input type="file" id="importFile" accept=".sqlite,.db,application/x-sqlite3" hidden>
       <button class="row-i" id="rowLogout"><i class="fas fa-arrow-right-from-bracket"></i>Déconnexion<i class="fas fa-chevron-right chev"></i></button>
     </div>

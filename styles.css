@@ -26,8 +26,13 @@ body {
   background: var(--bg);
   color: var(--text);
   overflow-x: hidden;
-  padding-bottom: 84px; /* place pour la bottom bar mobile */
+  /* Place pour la bottom bar mobile : sa hauteur + la zone gestuelle + 24px
+     de respiration, sinon les derniers boutons d'une page restent cachés. */
+  padding-bottom: calc(68px + env(safe-area-inset-bottom) + 24px);
 }
+
+/* Empêche le zoom par pincement (deux doigts) sur les navigateurs mobiles */
+html, body { touch-action: pan-x pan-y; }
 
 /* ================= TOPBAR ================= */
 .topbar {
@@ -95,7 +100,8 @@ body {
 .nav-b {
   position: fixed;
   bottom: 0; left: 0; right: 0;
-  height: 68px;
+  /* hauteur réelle de la barre = 68px + zone gestuelle du téléphone */
+  height: calc(68px + env(safe-area-inset-bottom));
   background: #fff;
   display: flex;
   border-top: 1px solid var(--line);
@@ -156,8 +162,9 @@ body {
 .sidebar { display: none; }
 
 @media (min-width: 992px) {
-  body {
-    padding-bottom: 0;
+  body,
+  html.pwa-standalone body {
+    padding-bottom: 0;   /* pas de bottom bar sur ordinateur */
     padding-left: var(--sidebar-w);
   }
 
@@ -603,8 +610,12 @@ body {
   input, textarea, select, .selectable { user-select: text; -webkit-user-select: text; }
 }
 
-/* Marge de sécurité pour l'encoche / barre gestuelle, uniquement en mode appli */
-html.pwa-standalone body { padding-bottom: env(safe-area-inset-bottom); }
+/* Marge de sécurité pour l'encoche / barre gestuelle, uniquement en mode appli.
+   IMPORTANT : on AJOUTE la zone gestuelle, on ne remplace pas la marge —
+   remplacer supprimait la place de la bottom bar et cachait la fin des pages. */
+html.pwa-standalone body {
+  padding-bottom: calc(68px + env(safe-area-inset-bottom) + 24px);
+}
 
 
 /* ============================================================
@@ -741,3 +752,22 @@ html.pwa-standalone body { padding-bottom: env(safe-area-inset-bottom); }
 @media (min-width: 992px) {
   #installBanner { display: none; }
 }
+
+/* ============================================================
+   Mon profil : explication de la synchronisation
+   ============================================================ */
+.row-hint {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  background: #f4f6fa;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin: 8px 0 10px;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: #5b6475;
+}
+.row-hint i { color: var(--red); margin-top: 2px; font-size: 0.85rem; flex-shrink: 0; }
+.row-hint b { color: var(--text); }
