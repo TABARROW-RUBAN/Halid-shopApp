@@ -1,0 +1,394 @@
+/* ============================================================
+   HALID SHOP — assistant.js
+   Assistant intégré : répond en français aux questions sur
+   l'application ET sur les données réelles de la base.
+
+   POURQUOI PAS UN SERVICE D'IA EN LIGNE ?
+   Un service externe (OpenAI, Gemini…) exige une clé secrète. Dans une
+   application entièrement côté navigateur, cette clé serait visible par
+   n'importe qui — donc inutilisable. L'assistant fonctionne donc ici :
+   il lit directement la base locale (déjà synchronisée) et répond.
+
+   API : Assistant.open() · Assistant.repondre(texte) · Assistant.montrer()
+   ============================================================ */
+(function () {
+  'use strict';
+
+  /* ---------- Utilitaires ---------- */
+  const norm = s => String(s || '')
+    .toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')   /* enlève les accents */
+    .replace(/[’']/g, "'")
+    .replace(/[^a-z0-9$%' ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const fmt = (n, suffixe) => {
+    const v = Number(n) || 0;
+    const s = v.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+    return suffixe ? s + ' ' + suffixe : s;
+  };
+
+  const esc = s => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+  /* Distance d'édition : sert à reconnaître un mot mal orthographié. */
+  function distance(a, b) {
+    if (a === b) return 0;
+    const m = a.length, n = b.length;
+    if (!m) return n;
+    if (!n) return m;
+    let avant = Array.from({ length: n + 1 }, (_, j) => j);
+    for (let i = 1; i <= m; i++) {
+      const cour = [i];
+      for (let j = 1; j <= n; j++) {
+        cour[j] = Math.min(
+          avant[j] + 1,
+          cour[j - 1] + 1,
+          avant[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+        );
+      }
+      avant = cour;
+    }
+    return avant[n];
+  }
+
+  /* ---------- Connaissance de l'application ---------- */
+  const SUJETS = [
+    {
+      id: 'caisse', mots: ['caisse', 'caisse', 'argent', 'solde', 'tresorerie', 'capital', 'chiffre', 'affaire'],
+      reponse() {
+        const tout = HalidDB.bornesTout();
+        const boutiques = HalidDB.SHOPS.map(s => s.id);
+        let fc = 0, usd = 0;
+        boutiques.forEach(sh => {
+          const s = HalidDB.cashSummary(sh, tout.from, tout.to);
+          fc += s.balance.FCFA || 0;
+          usd += s.balance.USD || 0;
+        });
+        return 'Le total en caisse, depuis la création de l\'entreprise et pour les deux boutiques, est de **' +
+          fmt(fc, 'FCFA') + '** et **' + fmt(usd, 'USD') + '**.' +
+          '\n\nCe chiffre est la somme de toutes les entrées moins toutes les sorties enregistrées. ' +
+          'Vous le retrouvez sur l\'accueil, protégé par votre mot de passe, et dans **Caisse**.';
+      }
+    },
+    {
+      id: 'ventes', mots: ['vente', 'vendu', 'unite', 'stock', 'mv'],
+      reponse(q) {
+        if (/mois/.test(q)) {
+          const m = HalidDB.bornesMois();
+          const t = HalidDB.totauxPeriode({ from: m.from, to: m.to });
+          return 'Ce mois-ci (' + m.label + '), **' + fmt(t.unites) + ' unités** ont été vendues, ' +
+            'pour une valeur de **' + fmt(t.caUsd, 'USD') + '**.\n\nC\'est un cumul jour après jour ' +
+            'qui repart à zéro au début du mois suivant.';
+        }
+        const t = HalidDB.totauxPeriode({});
+        return 'Depuis le début, **' + fmt(t.unites) + ' unités** ont été vendues, ' +
+          'pour **' + fmt(t.caUsd, 'USD') + '**.' +
+          '\n\nLes rapports « Unités » relèvent le stock de départ, les entrées et le stock final : ' +
+          'la différence donne les unités vendues.';
+      }
+    },
+    {
+      id: 'airtel', mots: ['airtel', 'money', 'sim', 'commission'],
+      reponse(q) {
+        const m = HalidDB.bornesMois();
+        if (/mois/.test(q)) {
+          const t = HalidDB.totauxPeriode({ from: m.from, to: m.to });
+          return 'Airtel Money pour ' + m.label + ' : **' + fmt(t.airtelFc, 'FCFA') + '** et **' +
+            fmt(t.airtelUsd, 'USD') + '**.\n\nLe rapport Airtel Money relève les espèces, les crédits, ' +
+            'les soldes des deux SIM et les commissions des deux boutiques.';
+        }
+        const t = HalidDB.totauxPeriode({});
+        return 'Depuis le début, Airtel Money totalise **' + fmt(t.airtelFc, 'FCFA') + '** et **' +
+          fmt(t.airtelUsd, 'USD') + '**.';
+      }
+    },
+    {
+      id: 'rapport', mots: ['rapport', 'rapports', 'saisir', 'faire', 'remplir'],
+      reponse() {
+        const total = (HalidDB.get('SELECT COUNT(*) AS n FROM reports') || {}).n || 0;
+        return 'Il y a **' + total + ' rapport' + (total > 1 ? 's' : '') + '** enregistré' + (total > 1 ? 's' : '') + '.' +
+          '\n\nPour en créer un : **Nouveau rapport** (accueil ou écran Rapports). Deux types existent — ' +
+          '**Rapport Unités** et **Rapport Airtel Money** — en quatre étapes, avec photo de preuve facultative. ' +
+          'Un rapport envoyé apparaît sur tous les appareils en une seconde, et chaque appareil reçoit une notification.';
+      }
+    },
+    {
+      id: 'manquant', mots: ['manquant', 'perte', 'vol', 'ecart', 'shortage'],
+      reponse() {
+        const m = HalidDB.bornesMois();
+        const mois = HalidDB.shortagesSummary('', m.from, m.to);
+        const tout = HalidDB.shortagesSummary('', '0000-01-01', '9999-12-31');
+        return 'Manquants enregistrés : **' + tout.count + ' au total**, dont **' + mois.count + ' ce mois-ci** (' +
+          m.label + ').\n\nUn manquant exige toujours une **justification** : c\'est la règle de l\'application. ' +
+          'Vous les retrouvez dans **Manquants**, avec leurs motifs.';
+      }
+    },
+    {
+      id: 'transfert', mots: ['transfert', 'transfere', 'transferer', 'ravitaillement'],
+      reponse() {
+        const n = (HalidDB.get('SELECT COUNT(*) AS n FROM transfers') || {}).n || 0;
+        return 'Il y a **' + n + ' transfert' + (n > 1 ? 's' : '') + '** enregistré' + (n > 1 ? 's' : '') + '.' +
+          '\n\nUn transfert **diminue le stock de la boutique de départ** et **ravitaille la boutique d\'arrivée**. ' +
+          'Il part toujours de la boutique où vous travaillez, et il apparaît dans les rapports PDF.';
+      }
+    },
+    {
+      id: 'compte', mots: ['compte', 'utilisateur', 'mot', 'passe', 'connexion', 'identifiant', 'admin'],
+      reponse() {
+        const n = (HalidDB.get("SELECT COUNT(*) AS n FROM users WHERE deleted_at IS NULL") || {}).n || 0;
+        return 'Il y a **' + n + ' compte' + (n > 1 ? 's' : '') + '** actif' + (n > 1 ? 's' : '') + '.' +
+          '\n\nPour créer un compte : **Comptes → Créer**. Un **administrateur** voit les deux boutiques et gère tout ; ' +
+          'un **travailleur** est rattaché à une seule boutique, avec les permissions que vous cochez. ' +
+          'L\'administrateur suprême peut **supprimer définitivement** un compte (bouton rouge dans sa fiche).';
+      }
+    },
+    {
+      id: 'synchro', mots: ['synchro', 'synchronisation', 'synchronise', 'appareil', 'telephone', 'autre'],
+      reponse() {
+        return 'La synchronisation est **automatique et permanente** : chaque appareil envoie et reçoit toutes les ' +
+          'secondes, sans aucun bouton à presser.\n\nCe qui se synchronise : comptes, photos, rapports, caisse, ' +
+          'transferts, manquants et notifications.\n\nSi un appareil ne reçoit rien : vérifiez qu\'il a internet, ' +
+          'puis fermez complètement l\'onglet et rouvrez-le.';
+      }
+    },
+    {
+      id: 'boutique', mots: ['boutique', 'bulongo', 'mutwanga', 'shop'],
+      reponse() {
+        return 'Deux boutiques : **Shop Bulongo** (maison mère) et **Shop Mutwanga** (succursale).\n\n' +
+          'Un **travailleur** ne voit que sa boutique et ne peut pas la changer dans les formulaires. ' +
+          'Un **administrateur** voit les deux et peut choisir « Toutes les boutiques ».';
+      }
+    },
+    {
+      id: 'pdf', mots: ['pdf', 'imprimer', 'impression', 'rapport pdf', 'telecharger'],
+      reponse() {
+        return 'Les PDF se font depuis l\'icône PDF (à côté de chaque rapport) ou le bouton **PDF** de l\'écran Rapports ' +
+          'et de l\'écran Caisse.\n\nChaque PDF porte le nom de son auteur et la boutique d\'origine, avec votre logo.';
+      }
+    }
+  ];
+
+  /* ---------- Correction orthographique ---------- */
+  const VOCABULAIRE = [];
+  SUJETS.forEach(s => s.mots.forEach(m => VOCABULAIRE.push(m)));
+  ['caisse', 'argent', 'solde', 'unites', 'unite', 'vendu', 'ventes', 'rapport', 'rapports', 'airtel',
+   'money', 'manquant', 'manquants', 'transfert', 'compte', 'comptes', 'utilisateur', 'mot', 'passe',
+   'synchronisation', 'boutique', 'bulongo', 'mutwanga', 'pdf', 'stock', 'mois', 'aujourd', 'hui',
+   'combien', 'total', 'chiffre', 'affaire', 'admin', 'administrateur', 'travailleur', 'aide', 'merci']
+    .forEach(m => VOCABULAIRE.push(m));
+
+  /** Repère les mots inconnus proches d'un mot du vocabulaire. */
+  function fautes(texte) {
+    const mots = norm(texte).split(' ').filter(m => m.length > 3);
+    const vus = new Set(), trouves = [];
+    mots.forEach(m => {
+      if (vus.has(m)) return;
+      vus.add(m);
+      if (VOCABULAIRE.includes(m)) return;
+      let meilleur = null, meilleure = 99;
+      VOCABULAIRE.forEach(v => {
+        if (Math.abs(v.length - m.length) > 2) return;
+        const d = distance(m, v);
+        if (d < meilleure) { meilleure = d; meilleur = v; }
+      });
+      if (meilleur && meilleure <= 2 && meilleure > 0) trouves.push({ saisie: m, voulu: meilleur });
+    });
+    return trouves;
+  }
+
+  /* ---------- Le moteur de réponse ---------- */
+  function repondre(question) {
+    const q = norm(question);
+    if (!q) return { texte: 'Écrivez votre question, je vous réponds.' };
+
+    const correction = fautes(question);
+
+    /* Salutations et remerciements */
+    if (/^(bonjour|salut|bonsoir|hello|coucou)\b/.test(q)) {
+      return { texte: 'Bonjour ! Je suis l\'assistant Halid Shop. Je connais l\'application et vos données réelles. ' +
+        'Demandez-moi par exemple : « combien en caisse ? », « unités vendues ce mois ? », « combien de manquants ? ».' };
+    }
+    if (/merci|thanks/.test(q)) {
+      return { texte: 'Avec plaisir. Autre chose ?' };
+    }
+
+    /* Recherche du sujet le plus probable */
+    let meilleur = null, score = 0;
+    SUJETS.forEach(sujet => {
+      let sc = 0;
+      sujet.mots.forEach(mot => {
+        const n = norm(mot);
+        if (!n) return;
+        if (q.includes(n)) sc += 2 + Math.min(3, n.length / 4);
+        else {
+          /* tolérance aux fautes de frappe */
+          q.split(' ').forEach(m => {
+            if (m.length > 3 && Math.abs(m.length - n.length) <= 2 && distance(m, n) <= 1) sc += 1;
+          });
+        }
+      });
+      if (sc > score) { score = sc; meilleur = sujet; }
+    });
+
+    let texte;
+    if (meilleur && score >= 2) {
+      try { texte = meilleur.reponse(q); }
+      catch (e) { texte = 'Je n\'ai pas pu lire les données : ' + (e.message || e); }
+    } else {
+      texte = 'Je n\'ai pas bien compris la question. Je sais répondre sur :\n' +
+        '• la **caisse** et le chiffre d\'affaires\n' +
+        '• les **unités vendues**\n' +
+        '• **Airtel Money**\n' +
+        '• les **rapports**\n' +
+        '• les **manquants** et les **transferts**\n' +
+        '• les **comptes** et les **boutiques**\n' +
+        '• la **synchronisation** entre appareils\n\n' +
+        'Reformulez avec un de ces mots, ou appuyez sur une suggestion ci-dessous.';
+    }
+
+    /* On signale les mots mal orthographiés, sans faire la leçon. */
+    if (correction.length) {
+      const liste = correction.slice(0, 3).map(c => '« ' + c.saisie + ' » → « ' + c.voulu + ' »').join(', ');
+      texte += '\n\n_(Petite correction : ' + liste + '.)_';
+    }
+    return { texte };
+  }
+
+  /* ---------- Interface ---------- */
+  let racine = null;
+
+  function construire() {
+    if (racine) return racine;
+    racine = document.createElement('div');
+    racine.className = 'ia';
+    racine.innerHTML =
+      '<div class="ia-fond" data-ia="fermer"></div>' +
+      '<div class="ia-panneau" role="dialog" aria-label="Assistant Halid Shop">' +
+      '  <div class="ia-tete">' +
+      '    <div class="ia-avatar"><i class="fas fa-robot"></i></div>' +
+      '    <div class="ia-titre"><b>Assistant Halid Shop</b><small>Je connais vos données réelles</small></div>' +
+      '    <button class="ia-x" data-ia="fermer" aria-label="Fermer"><i class="fas fa-xmark"></i></button>' +
+      '  </div>' +
+      '  <div class="ia-corps" id="iaCorps"></div>' +
+      '  <div class="ia-suggestions" id="iaSug"></div>' +
+      '  <form class="ia-pied" id="iaForm">' +
+      '    <input id="iaSaisie" placeholder="Posez votre question…" autocomplete="off">' +
+      '    <button type="submit" aria-label="Envoyer"><i class="fas fa-paper-plane"></i></button>' +
+      '  </form>' +
+      '</div>';
+    document.body.appendChild(racine);
+
+    const corps = racine.querySelector('#iaCorps');
+    const sug = racine.querySelector('#iaSug');
+
+    const SUGGESTIONS = ['Combien en caisse ?', 'Unités vendues ce mois ?', 'Airtel Money ce mois ?',
+      'Combien de manquants ?', 'Comment faire un rapport ?', 'Ça se synchronise comment ?'];
+
+    const afficherSuggestions = () => {
+      sug.innerHTML = SUGGESTIONS.map(s =>
+        '<button type="button" data-sug="' + esc(s) + '">' + esc(s) + '</button>').join('');
+      sug.querySelectorAll('[data-sug]').forEach(b => {
+        b.onclick = () => { demander(b.dataset.sug); };
+      });
+    };
+
+    const bulle = (qui, texte) => {
+      const d = document.createElement('div');
+      d.className = 'ia-msg ' + qui;
+      /* Gras **…** et italique _…_ sans passer par du HTML risqué. */
+      const sur = esc(texte)
+        .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+        .replace(/_(.+?)_/g, '<i>$1</i>')
+        .replace(/\n/g, '<br>');
+      d.innerHTML = sur;
+      corps.appendChild(d);
+      corps.scrollTop = corps.scrollHeight;
+    };
+
+    const demander = (texte) => {
+      const t = String(texte || '').trim();
+      if (!t) return;
+      bulle('moi', t);
+      corps.scrollTop = corps.scrollHeight;
+      /* Petit délai : la réponse paraît réfléchie, et l'écran a le temps
+         d'afficher la question. */
+      setTimeout(() => {
+        const r = repondre(t);
+        bulle('ia', r.texte);
+      }, 220);
+    };
+
+    racine.querySelector('#iaForm').onsubmit = (e) => {
+      e.preventDefault();
+      const champ = racine.querySelector('#iaSaisie');
+      const v = champ.value;
+      champ.value = '';
+      demander(v);
+    };
+    racine.querySelectorAll('[data-ia="fermer"]').forEach(x => { x.onclick = fermer; });
+
+    /* Message d'accueil, une seule fois. */
+    bulle('ia', 'Bonjour ! Je suis l\'assistant Halid Shop.\n\n' +
+      'Je peux lire vos données : caisse, ventes, Airtel Money, manquants, comptes. ' +
+      'Demandez-moi ce que vous voulez, et je vous réponds poliment.');
+
+    afficherSuggestions();
+    return racine;
+  }
+
+  function open() {
+    construire();
+    racine.classList.add('ouvert');
+    setTimeout(() => {
+      const c = racine.querySelector('#iaSaisie');
+      if (c && window.innerWidth > 700) c.focus();
+    }, 260);
+  }
+
+  function fermer() { if (racine) racine.classList.remove('ouvert'); }
+  function montrer() { open(); }
+
+  window.Assistant = { open, fermer, montrer, repondre };
+
+  /* ---------- Styles ---------- */
+  const style = document.createElement('style');
+  style.textContent = `
+  .ia{position:fixed;inset:0;z-index:3000;display:none;font-family:'Segoe UI',system-ui,-apple-system,sans-serif}
+  .ia.ouvert{display:block}
+  .ia-fond{position:absolute;inset:0;background:rgba(15,23,42,.45);backdrop-filter:blur(2px)}
+  .ia-panneau{position:absolute;right:0;bottom:0;width:100%;max-width:430px;height:88%;max-height:720px;
+    background:#fff;border-radius:20px 20px 0 0;display:flex;flex-direction:column;overflow:hidden;
+    box-shadow:0 -10px 40px rgba(15,23,42,.25);animation:iaIn .22s ease-out}
+  @media(min-width:701px){.ia-panneau{bottom:24px;right:24px;border-radius:20px;height:76%}}
+  @keyframes iaIn{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:none}}
+  .ia-tete{display:flex;align-items:center;gap:10px;padding:14px 16px;
+    background:linear-gradient(160deg,#ed1c24,#c4151c);color:#fff;flex:none}
+  .ia-avatar{width:38px;height:38px;border-radius:50%;background:rgba(255,255,255,.22);
+    display:grid;place-items:center;font-size:1.05rem;flex:none}
+  .ia-titre{flex:1;min-width:0}
+  .ia-titre b{display:block;font-size:.98rem;font-weight:800}
+  .ia-titre small{display:block;font-size:.74rem;opacity:.92}
+  .ia-x{background:rgba(255,255,255,.2);border:0;color:#fff;width:34px;height:34px;border-radius:50%;flex:none}
+  .ia-corps{flex:1;overflow-y:auto;padding:14px;background:#f6f7fb;-webkit-overflow-scrolling:touch}
+  .ia-msg{max-width:88%;padding:11px 14px;border-radius:16px;margin-bottom:10px;
+    font-size:.94rem;line-height:1.5;word-wrap:break-word}
+  .ia-msg.ia{background:#fff;color:#1c2434;border:1px solid #e6e8ee;border-bottom-left-radius:5px}
+  .ia-msg.moi{background:#ed1c24;color:#fff;margin-left:auto;border-bottom-right-radius:5px}
+  .ia-msg b{font-weight:800}
+  .ia-suggestions{display:flex;gap:7px;overflow-x:auto;padding:9px 12px;background:#fff;
+    border-top:1px solid #eef0f5;flex:none;-webkit-overflow-scrolling:touch}
+  .ia-suggestions button{flex:none;border:1px solid #e2e6ef;background:#f7f8fc;color:#374151;
+    border-radius:20px;padding:7px 13px;font-size:.8rem;font-weight:600;white-space:nowrap}
+  .ia-pied{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));
+    background:#fff;border-top:1px solid #eef0f5;flex:none}
+  .ia-pied input{flex:1;border:1px solid #e2e6ef;border-radius:22px;padding:11px 16px;font-size:.94rem;
+    outline:0;font-family:inherit;background:#f7f8fc}
+  .ia-pied input:focus{border-color:#ed1c24;background:#fff}
+  .ia-pied button{width:44px;height:44px;border-radius:50%;border:0;background:#ed1c24;color:#fff;
+    font-size:1rem;flex:none;display:grid;place-items:center}
+  `;
+  document.head.appendChild(style);
+})();

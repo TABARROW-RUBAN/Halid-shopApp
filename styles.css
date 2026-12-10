@@ -129,6 +129,12 @@ html, body { touch-action: pan-x pan-y; }
   text-overflow: ellipsis;
 }
 .nav-b i { font-size: 1.35rem; }
+
+/* Profil dans la barre du bas : on montre l'avatar de la personne. */
+.nav-b button.nav-profil { gap: 2px; }
+.nav-b .nav-av { display: block; width: 26px; height: 26px; border-radius: 50%; overflow: hidden; }
+.nav-b .nav-av img, .nav-b .nav-av .av { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; display: block; }
+.nav-b button.active .nav-av { box-shadow: 0 0 0 2px var(--red); }
 .nav-b button.active { color: var(--red); }
 .nav-b button.active::after {
   content: '';

@@ -62,6 +62,9 @@
       <i class="fas fa-bell"></i>
       <span class="nbadge" id="notifBadge" style="display:none;position:absolute;top:-2px;right:-2px"></span>
     </button>
+    <button class="tb-btn" id="assistantBtn" aria-label="Assistant" title="Poser une question">
+      <i class="fas fa-robot"></i>
+    </button>
     <button class="tb-btn" id="goProfile" aria-label="Profil"><div class="av me-av" style="--s:38px;background:rgba(255,255,255,.25)"></div></button>
     <button class="tb-btn" id="logoutBtn" aria-label="Déconnexion"><i class="fas fa-sign-out-alt"></i></button>
   </div>
@@ -79,9 +82,9 @@
         <button class="link-b" data-go="profile">Gérer mon compte</button>
       </div>
       <div class="stats3">
-        <div><b id="stat-units">0</b><span>Unités vendues</span></div>
-        <div><b id="stat-am">0</b><span>Rapports Airtel Money</span></div>
-        <div><b id="stat-all">0</b><span>Rapports du jour</span></div>
+        <div><b id="stat-units">0</b><span id="stat-units-label">Unités vendues ce mois</span></div>
+        <div><b id="stat-am">0</b><span id="stat-am-label">Airtel Money ce mois</span></div>
+        <div><b id="stat-all">0</b><span id="stat-all-label">Rapports ce mois</span></div>
       </div>
       <div class="btn2">
         <button class="btn-pink" id="qaReport"><i class="fas fa-file-circle-plus me-2"></i>Nouveau rapport</button>
@@ -89,11 +92,14 @@
       </div>
     </div>
     <div class="card-w money">
-      <h6><i class="fas fa-wallet me-2"></i>Ventes du jour — <span id="mShopName"></span></h6>
-      <div class="row-m"><span>USD</span><b id="mUsd">XXXXXX</b></div>
-      <div class="row-m"><span>FCFA</span><b id="mFc">XXXXXX</b></div>
-      <button class="eye" id="eyeBtn" aria-label="Afficher"><i class="fas fa-eye"></i></button>
+      <h6><i class="fas fa-vault me-2"></i>Total en caisse — <span id="mShopName"></span></h6>
+      <div class="row-m"><span>USD</span><b id="mUsd">••••••</b></div>
+      <div class="row-m"><span>FCFA</span><b id="mFc">••••••</b></div>
+      <button class="eye" id="eyeBtn" aria-label="Afficher le total de la caisse"><i class="fas fa-eye"></i></button>
     </div>
+    <p class="small text-muted text-center mb-3" id="mCaisseHint" style="margin-top:-6px">
+      Depuis la création de l'entreprise. Appuyez sur l'œil pour révéler.
+    </p>
     <div class="sec-h"><span>Actions rapides</span></div>
     <div class="card-w"><div class="grid4" id="quick"></div></div>
   </div>
@@ -158,6 +164,8 @@
         <input type="date" class="form-control form-control-sm" id="finTo">
       </div>
     </div>
+    <div class="small text-secondary mt-2" id="finPeriode"
+      style="font-weight:600">Depuis la création de l'entreprise (tout l'historique)</div>
   </div>
   <div class="fin-grid">
     <div>
@@ -208,6 +216,7 @@
     <p class="text-muted small mb-2" style="margin-top:-4px">
       Tout écart entre le stock/la caisse et ce qui est déclaré doit être enregistré <b>et justifié</b>.
     </p>
+    <div class="alert alert-warning py-2 px-3 small mb-2" id="shMoisResume" style="display:none"></div>
     <div class="d-flex gap-2 flex-wrap align-items-end">
       <div class="flex-fill" style="min-width:140px">
         <label class="form-label small fw-bold mb-1">Boutique</label>
@@ -591,6 +600,7 @@
 <script src="vendor/js/jspdf.umd.min.js"></script>
 <script src="pdf.js"></script>
 <script src="vendor/js/bootstrap.bundle.min.js"></script>
+<script src="assistant.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
