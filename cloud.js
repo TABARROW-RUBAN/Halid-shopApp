@@ -734,6 +734,27 @@
    * définitivement des données. L'instantané complet est toujours la
    * totalité de la base : rien ne peut y disparaître en silence.
    */
+  /**
+   * Compte les lignes que CET appareil possède et que le serveur n'a pas.
+   * Sert au contrôle après envoi : > 0 signifie qu'une publication
+   * simultanée a effacé notre travail en ligne.
+   */
+  function compterManquantsEnLigne(packDistant) {
+    const distant = normalizePack(packDistant || {});
+    let manquants = 0;
+    SYNC_TABLES_FOR_READ.forEach(table => {
+      const dist = distant[table] || [];
+      const cles = new Set(dist.map(r => (r && (r.uid || r.id))).filter(v => v !== undefined && v !== null).map(String));
+      let locaux = [];
+      try { locaux = HalidDB.all('SELECT * FROM ' + table) || []; } catch (e) { locaux = []; }
+      locaux.forEach(r => {
+        const cle = String(r.uid || r.id);
+        if (!cles.has(cle)) manquants++;
+      });
+    });
+    return manquants;
+  }
+
   async function pullMerge() {
     const me = deviceId();
     const snap = await fetchSnapshot();
@@ -822,6 +843,55 @@
       if (pushed.sent) result.sent = pushed.sent;
       result.nothingToSend = !!pushed.skipped;
       result.published = pushed.sent || 0;
+
+      /* ------------------------------------------------------------
+         CONTRÔLE APRÈS ENVOI — la vraie cause d'une saisie qui « disparaît ».
+
+         Publier RÉÉCRIT tout le nœud en ligne. Si deux appareils publient en
+         même temps, le second écrase la ligne du premier : la dernière
+         publication gagne, et la saisie de l'autre n'existe plus en ligne.
+         Quatre appareils qui saisissent ensemble pouvaient ainsi perdre un
+         rapport — alors que chacun l'avait bien enregistré chez lui.
+
+         Après avoir écrit, on RELIT donc le serveur et on compare : si une
+         ligne de cet appareil n'y est pas, on refusionne et on réécrit.
+         Comme chaque appareil ne fait que s'enrichir (la fusion n'efface
+         jamais rien), le contenu finit par être identique partout et l'ordre
+         des publications n'a plus aucune importance.
+         ------------------------------------------------------------ */
+      if (result.published) {
+        for (let essai = 0; essai < 3; essai++) {
+          let manquantsEnLigne = 0;
+          try {
+            const snap = await fetchSnapshot();
+            if (!snap.ok) break;
+            /* `snap.pack` a la forme { format, version, tables:{...} } :
+               les tables sont dans `.tables`. */
+            manquantsEnLigne = compterManquantsEnLigne((snap.pack && snap.pack.tables) || snap.pack);
+          } catch (e) { break; }
+
+          if (!manquantsEnLigne) break;
+
+          /* On refusionne (pour récupérer ce que l'autre vient d'écrire) puis
+             on réécrit notre version complète. */
+          try {
+            const verif = await pullMerge();
+            if (verif.received > 0) {
+              result.received = (result.received || 0) + verif.received;
+              Object.keys(verif.added || {}).forEach(k => {
+                result.added[k] = (result.added[k] || 0) + verif.added[k];
+              });
+            }
+          } catch (e) { /* sans conséquence : on réécrit quand même */ }
+
+          try {
+            const repush = await pushMine(true);
+            if (repush.sent) result.sent = repush.sent;
+          } catch (e) { break; }
+
+          await new Promise(r => setTimeout(r, 120 + essai * 180));
+        }
+      }
 
       result.ok = true;
     } catch (e) {

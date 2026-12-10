@@ -111,6 +111,17 @@ const SHOPS = [
   { id: 'bulongo', label: 'Shop Bulongo', role: 'Maison mère' },
   { id: 'mutwanga', label: 'Shop Mutwanga', role: 'Succursale' }
 ];
+
+/**
+ * Boutique d'un administrateur : TOUTES.
+ *
+ * Demande du propriétaire : « tous les admins ne sont pas mis à un shop,
+ * mais à tous les shops ». Un administrateur n'est donc rattaché à aucune
+ * boutique en particulier. Il est enregistré sur la maison mère (la base
+ * exige une valeur) mais son champ `shop` ne restreint rien : le code le
+ * traite comme « toutes les boutiques ».
+ */
+const SHOP_TOUTES = 'bulongo';
 const SHOP_IDS = SHOPS.map(s => s.id);
 
 const SCHEMA_SQL = `
@@ -985,8 +996,10 @@ function syncDecodeBlob(value) {
  * trajets le même jour, dans la même catégorie, donnaient une seule ligne.
  */
 const SYNC_ROW_KEY = {
-  /* Un rapport est identifiable par boutique + type + date (un seul par jour
-     et par type, c'est la règle de gestion de l'application). */
+  /* Un rapport est identifiable par sa boutique, son type et sa date. Deux
+     appareils peuvent saisir le même type le même jour : c'est l'AUTEUR qui
+     les distingue (voir `auteurDifferent`), pas la clé — les numéros
+     d'auteur varient d'un appareil à l'autre. */
   reports: ['shop', 'type', 'report_date'],
   /* Les autres tables peuvent contenir plusieurs lignes le même jour : on
      ajoute une colonne de contenu qui les distingue. Deux lignes ne sont
@@ -1092,6 +1105,47 @@ function findLocalCandidates(table, remote) {
   }
   /* Sans clé naturelle : on compare le contenu complet. */
   return syncRows(table).filter(l => sameRowContent(table, l, remote));
+}
+
+/**
+ * Deux rapports de même boutique, même type et même jour sont-ils de deux
+ * AUTEURS différents ?
+ *
+ * L'application autorise plusieurs rapports du même type le même jour (deux
+ * employés saisissent chacun le sien). Or la clé naturelle ne les distingue
+ * pas : le second arrivé était pris pour une « correction » du premier et
+ * disparaissait. On regarde donc l'auteur, en comparant les NOMS plutôt que
+ * les identifiants — ceux-ci diffèrent d'un appareil à l'autre.
+ *
+ * `localUserId` n'est pas disponible ici avant fusion des comptes : le
+ * rapprochement se fait par identifiant SI les deux existent localement,
+ * sinon par le nom d'utilisateur.
+ */
+function auteurDifferent(locale, distante, userMap) {
+  try {
+    /* Le numéro d'auteur est propre à chaque appareil : il faut d'abord le
+       traduire en numéro local (la table userMap est construite plus haut
+       dans la fusion). Sans cette traduction, la même personne portait deux
+       numéros et passait pour deux auteurs différents — le rapport était
+       alors dupliqué à chaque synchronisation. */
+    let idDistant = distante.user_id;
+    if (userMap && idDistant !== null && idDistant !== undefined && userMap[idDistant] !== undefined) {
+      idDistant = userMap[idDistant];
+    }
+    const nomLocal = nomAuteur(locale.user_id);
+    const nomDistant = nomAuteur(idDistant);
+    if (!nomLocal || !nomDistant) return false;
+    return nomLocal !== nomDistant;
+  } catch (e) { return false; }
+}
+
+/** Nom d'utilisateur d'un auteur, ou chaîne vide s'il n'est pas encore connu. */
+function nomAuteur(userId) {
+  if (userId === null || userId === undefined) return '';
+  try {
+    const u = dbGet('SELECT username FROM users WHERE id = ?', [userId]);
+    return u && u.username ? String(u.username) : '';
+  } catch (e) { return ''; }
 }
 
 async function mergeSyncPack(pack, opts = {}) {
@@ -1280,6 +1334,29 @@ async function mergeSyncPack(pack, opts = {}) {
       const memeLigne = candidates.length === 1 &&
         !sameRowContent(table, candidates[0], row) ? candidates[0] : null;
 
+      /* 0 bis. LE PIÈGE DES « DEUX SAISIES DU MÊME TYPE LE MÊME JOUR ».
+         Deux employés peuvent chacun faire un rapport du même type le même
+         jour : leurs lignes ont la même clé naturelle ET la même signature
+         (l'auteur n'entre pas dans la signature). La seconde était donc
+         classée « déjà reçue » et JETÉE : un rapport saisi disparaissait
+         pour tout le monde (« 3 rapports faits, 2 arrivés »).
+         Si l'auteur est une autre personne, c'est une ligne distincte : on
+         l'insère avant tout test de doublon. */
+      if (table === 'reports' && candidates.length === 1 &&
+          auteurDifferent(candidates[0], row, userMap)) {
+        let nouveau = null;
+        try { nouveau = insertRow(table, row); }
+        catch (e) {
+          console.warn('Insertion ' + table + ' impossible :', e && e.message);
+          failed[table] = (failed[table] || 0) + 1;
+          continue;
+        }
+        added[table] = (added[table] || 0) + 1;
+        noteReceived(key);
+        if (row.id != null) reportMap[row.id] = nouveau;
+        continue;
+      }
+
       /* 1. Une ligne correspondante existe-t-elle ici, avec EXACTEMENT le
          même contenu ? C'est le vrai test « déjà reçu ». (Avant, on se fiait
          au journal des signatures déjà reçues : une modification était donc
@@ -1290,7 +1367,6 @@ async function mergeSyncPack(pack, opts = {}) {
         noteReceived(key);
         continue;
       }
-      known.add(key);   // évite aussi les doublons à l'intérieur du fichier
 
       /* 2. Une ligne correspondante existe-t-elle déjà, mais MODIFIÉE ?
          C'était le second verrou : la fusion ignorait toute ligne « déjà
@@ -2051,11 +2127,20 @@ function cashSummary(shop, dateFrom, dateTo) {
       USD: out.in.USD - out.out.USD
     },
     details: dbAll(
-      `SELECT c.*, u.full_name FROM cash_movements c
-       LEFT JOIN users u ON u.id = c.created_by
-       WHERE c.shop = ? AND c.movement_date >= ? AND c.movement_date <= ?
-       ORDER BY c.movement_date DESC, c.id DESC`,
-      [shop, dateFrom, dateTo]
+      /* BUG CORRIGÉ : pour l'administrateur, `shop` est vide ; la liste des
+         mouvements ne trouvait alors rien et affichait « Aucun mouvement sur
+         la période » alors que le solde, lui, était juste. Il faut donc
+         retirer le filtre boutique quand on regarde toutes les boutiques. */
+      tous
+        ? `SELECT c.*, u.full_name FROM cash_movements c
+           LEFT JOIN users u ON u.id = c.created_by
+           WHERE c.movement_date >= ? AND c.movement_date <= ?
+           ORDER BY c.movement_date DESC, c.id DESC`
+        : `SELECT c.*, u.full_name FROM cash_movements c
+           LEFT JOIN users u ON u.id = c.created_by
+           WHERE c.shop = ? AND c.movement_date >= ? AND c.movement_date <= ?
+           ORDER BY c.movement_date DESC, c.id DESC`,
+      tous ? [dateFrom, dateTo] : [shop, dateFrom, dateTo]
     )
   };
 }
@@ -2066,6 +2151,59 @@ function todayISO() {
   const p = n => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
+/** Premier et dernier jour du mois en cours (AAAA-MM-JJ). */
+function bornesMois(dateStr) {
+  const base = dateStr ? new Date(dateStr + 'T00:00:00') : new Date();
+  const an = base.getFullYear(), mois = base.getMonth();
+  const deux = n => String(n).padStart(2, '0');
+  const premier = new Date(an, mois, 1);
+  const dernier = new Date(an, mois + 1, 0);   /* jour 0 du mois suivant */
+  return {
+    from: premier.getFullYear() + '-' + deux(premier.getMonth() + 1) + '-' + deux(premier.getDate()),
+    to: dernier.getFullYear() + '-' + deux(dernier.getMonth() + 1) + '-' + deux(dernier.getDate()),
+    label: premier.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })
+  };
+}
+
+/** Bornes de TOUT l'historique : depuis la création de l'entreprise. */
+function bornesTout() {
+  return { from: '0000-01-01', to: '9999-12-31' };
+}
+
+/**
+ * Totaux d'exploitation sur une période, éventuellement toutes boutiques.
+ * Sert au tableau de bord : unités vendues, chiffre d'affaires, Airtel Money.
+ */
+function totauxPeriode(opts) {
+  const o = opts || {};
+  const from = o.from || '0000-01-01';
+  const to = o.to || '9999-12-31';
+  const shops = Array.isArray(o.shops) ? o.shops.filter(Boolean) : (o.shop ? [o.shop] : []);
+  const filtre = shops.length ? ` AND shop IN (${shops.map(() => '?').join(',')})` : '';
+  const params = [from, to].concat(shops);
+
+  let unites = 0, caFc = 0, caUsd = 0, airtelFc = 0, airtelUsd = 0, nbRapports = 0;
+  try {
+    const rows = dbAll(`SELECT type, data_json FROM reports
+                        WHERE report_date >= ? AND report_date <= ?${filtre}`, params) || [];
+    nbRapports = rows.length;
+    rows.forEach(r => {
+      let d = {};
+      try { d = JSON.parse(r.data_json) || {}; } catch (e) { d = {}; }
+      const num = v => parseFloat(String(v).replace(',', '.')) || 0;
+      if (r.type === 'unites') {
+        unites += num(d.soldStock);
+        caUsd += num(d.totalValue);
+      } else {
+        airtelFc += num(d.totalFc);
+        airtelUsd += num(d.totalUsd);
+      }
+    });
+  } catch (e) { /* table absente : on renvoie des zéros */ }
+
+  return { unites, caFc, caUsd, airtelFc, airtelUsd, nbRapports };
+}
+
 function shopLabel(id) {
   const s = SHOPS.find(x => x.id === id);
   return s ? s.label : (id || '—');
@@ -2092,6 +2230,7 @@ window.HalidDB = {
   supprimerToutesNotifications, supprimerUtilisateur,
   exportSyncFile, importSyncFile, mergeSyncPack, buildSyncPack, syncDeviceId,
   markSyncExported, syncRows, syncCols, touchUser, notifyDataChanged,
+  bornesMois, bornesTout, totauxPeriode, SHOP_TOUTES,
   buildFullPack, isEmptyDatabase, aDesDonneesMetier, replaceWithPack,
   /* Transferts */
   createTransfer, transfersSummary,

@@ -122,29 +122,38 @@
     profile: { icon: 'circle-user', label: 'Profil', title: 'Mon profil' }
   };
 
-  /* Toutes les pages accessibles à cet utilisateur, dans l'ordre logique. */
+  /* Toutes les pages accessibles à cet utilisateur, dans l'ordre logique.
+     Sert à la barre latérale (ordinateur), qui les affiche TOUTES. */
   function navItems() {
     const items = [];
     if (can('view_dashboard')) items.push('dashboard');
     if (can('view_own_reports') || can('view_all_reports') || can('create_reports')) items.push('reports');
     if (can('manage_finance') || can('view_all_reports')) { items.push('finance'); items.push('shortages'); }
-    items.push('notifications');
+    /* Les notifications ne figurent PAS ici : elles n'existent que dans
+       l'en-tête (cloche). Les répéter dans la barre du bas et dans les
+       actions rapides faisait trois fois le même bouton. */
     if (can('manage_users')) items.push('users');
     items.push('profile');
     return items;
   }
 
-  /* Sur téléphone, seuls les 4 premiers tiennent dans la barre du bas ;
-     le reste passe derrière un bouton « ⋯ ». */
-  const MOBILE_PRIMARY = 4;
+  /* ------------------------------------------------------------------
+     BARRE DU BAS (TÉLÉPHONE) — demande du propriétaire
+
+     Exactement cinq boutons, sans bouton « ⋯ » ni page cachée :
+       Accueil · Rapports · Caisse · Manquants · Profil
+
+     Les pages qui ne tiennent pas (Alertes, Comptes) restent accessibles
+     par la cloche de l'en-tête et les actions rapides.
+     ------------------------------------------------------------------ */
+  const BARRE_BAS = ['dashboard', 'reports', 'finance', 'shortages', 'profile'];
 
   function splitNav() {
-    const items = navItems();
-    if (items.length <= MOBILE_PRIMARY + 1) return { primary: items, overflow: [] };
-    return {
-      primary: items.slice(0, MOBILE_PRIMARY),
-      overflow: items.slice(MOBILE_PRIMARY)
-    };
+    const dispo = navItems();
+    const primary = BARRE_BAS.filter(id => dispo.includes(id));
+    /* Le profil est toujours en dernier, avec l'avatar. */
+    const sansProfil = primary.filter(id => id !== 'profile');
+    return { primary: sansProfil.concat(dispo.includes('profile') ? ['profile'] : []), overflow: [] };
   }
 
   let unreadCount = 0;
@@ -155,18 +164,19 @@
     const badge = n => n > 0 ? '<span class="nbadge">' + (n > 9 ? '9+' : n) + '</span>' : '';
     const badgeFor = id => (id === 'notifications' ? badge(unreadCount) : '');
 
-    // ---- Bottom bar (téléphone) : 4 boutons + « ⋯ » ----
-    let html = primary.map(id =>
-      '<button data-target="' + id + '"><i class="fas fa-' + PAGES[id].icon + '"></i>' + PAGES[id].label +
-      badgeFor(id) + '</button>').join('');
-
-    if (overflow.length) {
-      const hasUnreadInOverflow = overflow.includes('notifications') && unreadCount > 0;
-      html += '<button class="nav-more" data-more="1" aria-label="Plus de pages">' +
-        '<i class="fas fa-ellipsis"></i>' +
-        (hasUnreadInOverflow ? badge(unreadCount) : '') + 'Plus</button>';
-    }
+    // ---- Bottom bar (téléphone) : 5 boutons, dont le profil en avatar ----
+    const html = primary.map(id => {
+      if (id === 'profile') {
+        /* Le profil montre l'avatar de la personne, pas une icône neutre. */
+        return '<button data-target="profile" class="nav-profil">' +
+          '<span class="nav-av" id="navAvatar"></span>Profil</button>';
+      }
+      return '<button data-target="' + id + '"><i class="fas fa-' + PAGES[id].icon + '"></i>' + PAGES[id].label +
+        badgeFor(id) + '</button>';
+    }).join('');
     $('bottomNav').innerHTML = html;
+    const navAv = $('navAvatar');
+    if (navAv) navAv.innerHTML = avatarHTML(me, 26);
 
     // Sidebar (ordinateur)
     const side = $('sideNav');
@@ -180,9 +190,6 @@
     document.querySelectorAll('#bottomNav button[data-target]').forEach(b => {
       b.onclick = () => show(b.dataset.target);
     });
-    // Le bouton « ⋯ » ouvre la feuille des pages restantes
-    const more = document.querySelector('#bottomNav button[data-more]');
-    if (more) more.onclick = () => openNavMore(overflow);
     const bd = $('notifBadge');
     if (bd) { bd.style.display = unreadCount > 0 ? 'grid' : 'none'; bd.textContent = unreadCount > 9 ? '9+' : unreadCount; }
   }
@@ -406,7 +413,6 @@
       q.push(['newshort', 'triangle-exclamation', 'Manquant']);
     }
     if (can('manage_users')) q.push(['newuser', 'user-plus', 'Nouveau compte']);
-    q.push(['notifications', 'bell', 'Alertes']);
     q.push(['profile', 'circle-user', 'Mon profil']);
     $('quick').innerHTML = q.map(a =>
       '<button data-a="' + a[0] + '"><i class="fas fa-' + a[1] + '"></i>' + a[2] + '</button>').join('');
@@ -616,38 +622,94 @@
     toast('Notifications marquées comme lues.');
   }
 
-  /* ============================================================
+  /* ------------------------------------------------------------------
      TABLEAU DE BORD
-     ============================================================ */
+
+     Trois cartes, sur le MOIS EN COURS (elles se remettent à zéro au
+     changement de mois, pas chaque jour) :
+       - unités vendues ce mois, cumulées jour après jour ;
+       - Airtel Money du mois : la boutique de l'utilisateur, ou les deux
+         boutiques pour un administrateur ;
+       - nombre de rapports du mois.
+
+     Et le bloc « Total en caisse » : c'est la caisse CUMULÉE depuis la
+     création de l'entreprise, pas la journée. Elle est masquée par défaut
+     et ne s'affiche qu'après vérification du mot de passe de l'utilisateur.
+     ------------------------------------------------------------------ */
   let amountsShown = false;
 
+  /** Boutiques concernées par la vue de cet utilisateur. */
+  function boutiquesVue() {
+    if (can('view_all_reports')) return HalidDB.SHOPS.map(x => x.id);
+    return [me.shop || 'bulongo'];
+  }
+
   function loadDash() {
-    const isAdmin = can('view_all_reports');
-    const sql = isAdmin
-      ? 'SELECT shop, type, data_json FROM reports WHERE report_date = ?'
-      : 'SELECT shop, type, data_json FROM reports WHERE report_date = ? AND shop = ?';
-    const rows = HalidDB.all(sql, isAdmin ? [todayStr()] : [todayStr(), me.shop]);
-    /* La carte « Aujourd'hui » ne compte QUE le jour même : on l'écrit
-       clairement, sinon un rapport d'hier semble avoir disparu. */
+    const admin = can('view_all_reports');
+    const mois = HalidDB.bornesMois();
+    const t = HalidDB.totauxPeriode({ from: mois.from, to: mois.to, shops: boutiquesVue() });
 
-    let units = 0, airtel = 0, fc = 0, usd = 0;
-    rows.forEach(r => {
-      let d = {};
-      try { d = JSON.parse(r.data_json); } catch (e) {}
-      if (r.type === 'unites') {
-        units += parseFloat(d.soldStock) || 0;
-        usd += parseFloat(d.totalValue) || 0;
-      } else {
-        airtel++;
-        fc += parseFloat(d.totalFc) || 0;
-      }
+    /* La carte est étroite (un tiers de l'écran d'un téléphone) : au-delà
+       d'un million, un montant écrit en entier déborde. On l'abrège donc en
+       « 1,3 M » ; la valeur exacte reste visible dans la Caisse. */
+    const abrege = n => {
+      const v = Number(n) || 0;
+      if (Math.abs(v) >= 1e6) return (v / 1e6).toFixed(1).replace('.', ',') + ' M';
+      return fmt(v);
+    };
+    $('stat-units').textContent = fmt(t.unites);
+    $('stat-am').textContent = abrege(t.airtelFc) + ' F';
+    $('stat-all').textContent = fmt(t.nbRapports);
+
+    $('stat-units-label').textContent = 'Unités vendues — ' + mois.label;
+    $('stat-am-label').textContent = (admin ? 'Airtel Money (2 boutiques)' : 'Airtel Money ' + HalidDB.shopLabel(me.shop)) + ' — ' + mois.label;
+    $('stat-all-label').textContent = 'Rapports — ' + mois.label;
+
+    $('mShopName').textContent = admin ? 'les 2 boutiques' : HalidDB.shopLabel(me.shop);
+
+    /* Le total de caisse n'est calculé QUE s'il doit être visible : afficher
+       un chiffre d'affaires ne doit pas se faire d'un simple coup d'œil. */
+    if (!amountsShown) {
+      $('mUsd').textContent = '••••••';
+      $('mFc').textContent = '••••••';
+      return;
+    }
+
+    /* Caisse cumulée depuis la création : toutes dates, sans filtre de jour. */
+    const tout = HalidDB.bornesTout();
+    const shops = boutiquesVue();
+    let fc = 0, usd = 0;
+    shops.forEach(sh => {
+      const sum = HalidDB.cashSummary(sh, tout.from, tout.to);
+      fc += sum.balance.FCFA || 0;
+      usd += sum.balance.USD || 0;
     });
+    $('mUsd').textContent = fmt(usd, 'USD');
+    $('mFc').textContent = fmt(fc, 'FCFA');
+  }
 
-    $('stat-units').textContent = units;
-    $('stat-am').textContent = airtel;
-    $('stat-all').textContent = rows.length;
-    $('mUsd').textContent = amountsShown ? fmt(usd) : 'XXXXXX';
-    $('mFc').textContent = amountsShown ? fmt(fc) : 'XXXXXX';
+  /** Demande le mot de passe de l'utilisateur, puis révèle le total. */
+  async function revelerCaisse() {
+    if (amountsShown) {           /* appuyer de nouveau masque */
+      amountsShown = false;
+      $('eyeBtn').innerHTML = '<i class="fas fa-eye"></i>';
+      loadDash();
+      return;
+    }
+    const saisie = prompt('Mot de passe de ' + (me.full_name || me.username) +
+      '\n\nLe total en caisse est une information sensible : confirmez votre mot de passe pour l\'afficher.');
+    if (saisie === null) return;                    /* annulé */
+    if (!saisie) return toast('Mot de passe requis.', 'error');
+    try {
+      const check = await HalidDB.verifyPassword(saisie, me.password_hash);
+      if (!check.ok) return toast('Mot de passe incorrect.', 'error');
+    } catch (e) {
+      return toast('Vérification impossible : ' + (e.message || e), 'error');
+    }
+    amountsShown = true;
+    $('eyeBtn').innerHTML = '<i class="fas fa-eye-slash"></i>';
+    loadDash();
+    toast('Total en caisse affiché.');
   }
 
   /* ============================================================
@@ -789,9 +851,22 @@
        Mutwanga doit apparaître chez lui, sinon il croit que rien n'arrive. */
     const choixFin = $('finShop') ? $('finShop').value : '';
     const shop = can('view_all_reports') ? (choixFin || '') : (choixFin || me.shop);
-    let from = $('finFrom').value, to = $('finTo').value;
-    if (!from) from = addDays(todayStr(), -30);
-    if (!to) to = todayStr();
+    /* BUG CORRIGÉ : la caisse s'ouvrait sur « les 30 derniers jours ».
+       Passé un mois, elle affichait 0 et donnait l'impression d'avoir
+       effacé les données. La caisse doit montrer TOUT depuis la création de
+       l'entreprise ; les dates ne servent qu'à restreindre volontairement. */
+    const from = $('finFrom').value || '0000-01-01';
+    const to = $('finTo').value || '9999-12-31';
+    /* On écrit en clair la période réellement affichée : sans cela, on ne
+       sait pas si l'on regarde tout l'historique ou un mois précis. */
+    const lblPeriode = $('finPeriode');
+    if (lblPeriode) {
+      const tout = from === '0000-01-01' && to === '9999-12-31';
+      lblPeriode.textContent = tout
+        ? 'Depuis la création de l\'entreprise (tout l\'historique)'
+        : 'Du ' + new Date(from + 'T00:00:00').toLocaleDateString('fr-FR') +
+          ' au ' + new Date(to + 'T00:00:00').toLocaleDateString('fr-FR');
+    }
 
     const sum = HalidDB.cashSummary(shop, from, to);
     $('finBalanceFc').textContent = fmt(sum.balance.FCFA, 'FCFA');
@@ -1005,11 +1080,29 @@
     const choix = $('shShop') ? $('shShop').value : '';
     const toutVoir = can('view_all_reports');
     const shop = toutVoir ? (choix || '') : (choix || me.shop);
-    let from = $('shFrom').value, to = $('shTo').value;
-    if (!from) from = addDays(todayStr(), -30);
-    if (!to) to = todayStr();
+
+    /* Les manquants s'affichent sur TOUT l'historique par défaut : un
+       manquant ne disparaît pas parce que le mois est passé. Les dates
+       restent disponibles pour restreindre la vue. */
+    const from = $('shFrom').value || '0000-01-01';
+    const to = $('shTo').value || '9999-12-31';
 
     const sum = HalidDB.shortagesSummary(shop, from, to);
+
+    /* Total du MOIS EN COURS, affiché à part (demande du propriétaire). */
+    try {
+      const m = HalidDB.bornesMois();
+      const moisSum = HalidDB.shortagesSummary(shop, m.from, m.to);
+      const el = $('shMoisResume');
+      if (el) {
+        el.style.display = '';
+        el.innerHTML = '<i class="fas fa-calendar-days me-1"></i><b>Manquants de ' + m.label + '</b> : ' +
+          moisSum.count + ' déclaration' + (moisSum.count > 1 ? 's' : '') +
+          (moisSum.units ? ' · ' + fmt(moisSum.units) + ' unité(s)' : '') +
+          (moisSum.fcfa ? ' · ' + fmt(moisSum.fcfa) + ' FCFA' : '') +
+          (moisSum.usd ? ' · ' + fmt(moisSum.usd) + ' USD' : '');
+      }
+    } catch (e) { /* indicateur facultatif */ }
     $('shKpiUnits').textContent = sum.units;
     $('shKpiFc').textContent = fmt(sum.fcfa);
     $('shKpiUsd').textContent = fmt(sum.usd);
@@ -1690,11 +1783,11 @@
     $('logoutBtn').onclick = $('rowLogout').onclick = () => {
       if (confirm('Se déconnecter ?')) { localStorage.removeItem('halidShopCurrentUser'); location.href = 'index.html'; }
     };
-    $('eyeBtn').onclick = () => {
-      amountsShown = !amountsShown;
-      $('eyeBtn').innerHTML = '<i class="fas fa-eye' + (amountsShown ? '-slash' : '') + '"></i>';
-      loadDash();
-    };
+    $('eyeBtn').onclick = revelerCaisse;
+    /* Assistant : un seul point d'entrée, dans l'en-tête. */
+    if ($('assistantBtn') && window.Assistant) {
+      $('assistantBtn').onclick = () => window.Assistant.open();
+    }
     $('btnCreateReport').onclick = newReport;
     $('btnOpenCreateUser').onclick = () => openUser();
     $('saveUserBtn').onclick = saveUser;
