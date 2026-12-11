@@ -105,7 +105,7 @@
     $('pName').innerHTML = esc(me.full_name) + seal(me.role);
     $('pBadge').innerHTML = pill(me.role) + ' ' + shopChip(me.shop);
     $('pUser').textContent = '@' + me.username;
-    $('mShopName').textContent = HalidDB.shopLabel(me.shop);
+    if ($('mShopName')) $('mShopName').textContent = HalidDB.shopLabel(me.shop);
     $('sideShopLabel').innerHTML = '<i class="fas fa-store me-1"></i>' + esc(HalidDB.shopLabel(me.shop));
   }
 
@@ -234,6 +234,9 @@
   }
 
   function show(t) {
+    /* Le bouton retour ferme les fenêtres ouvertes (voir ui.js). Rien à
+       faire ici : les écrans ne s'empilent pas, on reste sur le même
+       document, donc l'application ne se ferme plus. */
     document.querySelectorAll('.page').forEach(e => e.classList.remove('active'));
     closeNavMore();
     const s = $('section-' + t);
@@ -308,6 +311,23 @@
        Sans elle, aucune alerte ne peut prévenir qu'un rapport vient d'être
        fait sur un autre appareil. */
     try { demanderNotifications(); } catch (e) { /* sans conséquence */ }
+
+    /* BOUTON RETOUR DU TÉLÉPHONE.
+       Avant : un simple appui fermait l'application d'un coup. On arme ici
+       le retour pour que l'accueil demande confirmation, et pour que chaque
+       fenêtre ouverte soit fermée par le retour au lieu de tout quitter. */
+    if (window.UI && UI.retour) {
+      UI.retour.definirAccueil(() => {
+        UI.confirm({
+          titre: 'Quitter l’application ?',
+          texte: 'Vos données sont enregistrées. Vous pouvez fermer, ou rester pour continuer à travailler.',
+          icone: 'door-open', okText: 'Quitter', annulerText: 'Rester'
+        }).then(quitter => { if (quitter) window.close(); });
+      });
+      /* Une entrée d'historique dès le départ : sans elle, le premier retour
+         sortait immédiatement du site. */
+      UI.retour.pousser('accueil', () => {});
+    }
 
     // Tout est prêt : on retire l'écran de démarrage.
     if (window.HalidSplash) window.HalidSplash.ready();
@@ -594,8 +614,13 @@
     if ($('btnSelDelete')) $('btnSelDelete').onclick = async () => {
       const ids = [...notifSelection];
       if (!ids.length) return;
-      if (!confirm('Supprimer ' + ids.length + ' notification' + (ids.length > 1 ? 's' : '') +
-        ' ?\n\nElles disparaîtront SEULEMENT sur cet appareil. Elles resteront visibles sur les autres.')) return;
+      const okSuppr = await UI.confirm({
+        titre: 'Supprimer ' + ids.length + ' notification' + (ids.length > 1 ? 's' : '') + ' ?',
+        texte: 'Elles disparaîtront seulement sur cet appareil. Elles resteront visibles sur les autres.',
+        icone: 'bell-slash', danger: true,
+        okText: 'Supprimer', annulerText: 'Annuler'
+      });
+      if (!okSuppr) return;
       await HalidDB.supprimerNotifications(ids, me.id);
       refreshNotifCount(); buildNav();
       sortirSelection();
@@ -604,8 +629,13 @@
     if ($('btnDeleteAllNotifs')) $('btnDeleteAllNotifs').onclick = async () => {
       const total = HalidDB.notificationsFor(me).length;
       if (!total) return toast('La boîte est déjà vide.');
-      if (!confirm('Supprimer TOUTES les notifications (' + total + ') ?\n\n' +
-        'Elles disparaîtront SEULEMENT sur cet appareil. Elles resteront visibles sur les autres.')) return;
+      const okTout = await UI.confirm({
+        titre: 'Vider les ' + total + ' notifications ?',
+        texte: 'Elles disparaîtront seulement sur cet appareil. Elles resteront visibles sur les autres.',
+        icone: 'bell-slash', danger: true,
+        okText: 'Tout supprimer', annulerText: 'Annuler'
+      });
+      if (!okTout) return;
       await HalidDB.supprimerToutesNotifications(me.id);
       refreshNotifCount(); buildNav();
       sortirSelection();
@@ -661,11 +691,12 @@
     $('stat-am').textContent = abrege(t.airtelFc) + ' F';
     $('stat-all').textContent = fmt(t.nbRapports);
 
-    $('stat-units-label').textContent = 'Unités vendues — ' + mois.label;
-    $('stat-am-label').textContent = (admin ? 'Airtel Money (2 boutiques)' : 'Airtel Money ' + HalidDB.shopLabel(me.shop)) + ' — ' + mois.label;
-    $('stat-all-label').textContent = 'Rapports — ' + mois.label;
+    /* Libellés courts (demandé) : le mois en cours suffit, inutile de
+       répéter « 2 boutiques » ou le nom de la boutique à chaque carte. */
+    $('stat-units-label').textContent = 'Unités du mois';
+    $('stat-am-label').textContent = 'Airtel Money';
+    $('stat-all-label').textContent = 'Rapports';
 
-    $('mShopName').textContent = admin ? 'les 2 boutiques' : HalidDB.shopLabel(me.shop);
 
     /* Le total de caisse n'est calculé QUE s'il doit être visible : afficher
        un chiffre d'affaires ne doit pas se faire d'un simple coup d'œil. */
@@ -696,16 +727,24 @@
       loadDash();
       return;
     }
-    const saisie = prompt('Mot de passe de ' + (me.full_name || me.username) +
-      '\n\nLe total en caisse est une information sensible : confirmez votre mot de passe pour l\'afficher.');
-    if (saisie === null) return;                    /* annulé */
-    if (!saisie) return toast('Mot de passe requis.', 'error');
-    try {
-      const check = await HalidDB.verifyPassword(saisie, me.password_hash);
-      if (!check.ok) return toast('Mot de passe incorrect.', 'error');
-    } catch (e) {
-      return toast('Vérification impossible : ' + (e.message || e), 'error');
-    }
+    const saisie = await UI.demander({
+      titre: 'Total en caisse',
+      texte: 'Information sensible : confirmez votre mot de passe pour afficher le montant.',
+      icone: 'vault', okText: 'Afficher', annulerText: 'Annuler',
+      placeholder: 'Votre mot de passe',
+      /* La vérification se fait DANS la fenêtre : un mauvais mot de passe
+         laisse la fenêtre ouverte avec un message rouge, au lieu de tout
+         fermer et d'obliger à recommencer. */
+      verifier: async (valeur) => {
+        try {
+          const check = await HalidDB.verifyPassword(valeur, me.password_hash);
+          return check && check.ok ? true : 'Mot de passe incorrect.';
+        } catch (e) {
+          return 'Vérification impossible : ' + (e.message || e);
+        }
+      }
+    });
+    if (saisie === null || saisie === false) return;   /* annulé */
     amountsShown = true;
     $('eyeBtn').innerHTML = '<i class="fas fa-eye-slash"></i>';
     loadDash();
@@ -863,7 +902,7 @@
     if (lblPeriode) {
       const tout = from === '0000-01-01' && to === '9999-12-31';
       lblPeriode.textContent = tout
-        ? 'Depuis la création de l\'entreprise (tout l\'historique)'
+        ? 'Tout depuis le début'
         : 'Du ' + new Date(from + 'T00:00:00').toLocaleDateString('fr-FR') +
           ' au ' + new Date(to + 'T00:00:00').toLocaleDateString('fr-FR');
     }
@@ -871,8 +910,8 @@
     const sum = HalidDB.cashSummary(shop, from, to);
     $('finBalanceFc').textContent = fmt(sum.balance.FCFA, 'FCFA');
     $('finBalanceUsd').textContent = fmt(sum.balance.USD, 'USD');
-    $('finInFc').textContent = 'Entrées : ' + fmt(sum.in.FCFA);
-    $('finOutFc').textContent = 'Sorties : ' + fmt(sum.out.FCFA);
+    $('finInFc').textContent = 'Entrées ' + fmt(sum.in.FCFA);
+    $('finOutFc').textContent = 'Sorties ' + fmt(sum.out.FCFA);
     $('kpiInFc').textContent = fmt(sum.in.FCFA);
     $('kpiOutFc').textContent = fmt(sum.out.FCFA);
     $('kpiInUsd').textContent = fmt(sum.in.USD);
@@ -1578,210 +1617,20 @@
   /* Diagnostic lisible : montre l'adresse utilisée, la réponse du serveur
      et l'erreur exacte. Indispensable quand la synchronisation échoue
      silencieusement. */
-  /* ---------- REPARTIR DE ZÉRO ----------
-     Efface le contenu publié sur le serveur, puis republie la base de CET
-     appareil. Les autres appareils, en se reconnectant, récupèrent cette
-     base et deviennent identiques. Aucune donnée locale n'est touchée. */
-
-  $('scWipe').onclick = async () => {
-    const ok1 = confirm(
-      'REPARTIR DE ZÉRO\n\n' +
-      'Ceci efface tout ce qui est publié sur le serveur, puis y republie ' +
-      'les données de CET appareil.\n\n' +
-      'Aucune donnée de cet appareil n\'est supprimée.\n\n' +
-      'Ensuite, sur chaque autre appareil : fermez l\'application, ' +
-      'rouvrez-la et reconnectez-vous. Il adoptera cette base.\n\n' +
-      'Continuer ?'
-    );
-    if (!ok1) return;
-
-    const ok2 = confirm('Dernière vérification : effacer la base en ligne ?');
-    if (!ok2) return;
-
-    const res = await HalidCloud.wipeRemote();
-    if (!res.ok) return toast(res.error || 'Effacement impossible.', 'error');
-
-    const s2 = await HalidCloud.syncNow({ force: true, silent: true });
-    if (!s2.ok) return toast('Base effacée, mais republication impossible : ' + (s2.error || ''), 'error');
-
-    toast('Base réinitialisée. Rouvrez l\'application sur les autres appareils.');
-    refreshSyncCard();
-    setTimeout(() => location.reload(), 1600);
-  };
-
-  /* ---------- RÉPARATION DE LA CONNEXION ----------
-     Le nom de la base Firebase est inconnu du code. On le demande UNE fois,
-     sous sa forme la plus simple (nom du projet), puis l'application teste
-     toutes les adresses possibles et retient celle qui répond. */
-
-  const repairModalEl = () => document.getElementById('repairModal');
-
-  $('scRepair').onclick = () => {
-    if ($('repairName') && !$('repairName').value) {
-      const actuel = HalidCloud.getUrl() || '';
-      const p = HalidCloud.parseFirebaseUrl(actuel);
-      if (p) $('repairName').value = p.project;
-    }
-    if ($('repairStatus')) $('repairStatus').textContent = '';
-    const m = repairModalEl();
-    if (m && window.bootstrap) bootstrap.Modal.getOrCreateInstance(m).show();
-  };
-
-  $('repairGo').onclick = async () => {
-    const nom = ($('repairName').value || '').trim();
-    const st = $('repairStatus');
-    if (!nom) { st.textContent = 'Entrez le nom du projet.'; return; }
-
-    /* Si l'utilisateur colle une adresse complète, on la teste telle quelle. */
-    const direct = /^https?:\/\//i.test(nom);
-    const btn = $('repairGo');
-    btn.disabled = true;
-
-    try {
-      if (direct) {
-        st.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Test de l\'adresse…';
-        const r = await HalidCloud.probeUrl(nom);
-        if (r.ok) {
-          HalidCloud.setUrl(r.url);
-          st.innerHTML = '<span class="text-success">Adresse valide ✔</span>';
-          return await finishRepair();
-        }
-        st.innerHTML = '<span class="text-danger">Cette adresse ne répond pas (' + r.statut + ').</span>';
-        return;
-      }
-
-      st.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Recherche de votre base…';
-      const res = await HalidCloud.findBase(nom);
-
-      if (res.trouvee) {
-        HalidCloud.setUrl(res.url);
-        st.innerHTML = '<span class="text-success">Base trouvée : ' + res.url + '</span>';
-        return await finishRepair();
-      }
-
-      const vus = res.resultats.map(r => r.statut).filter((v, i, a) => a.indexOf(v) === i);
-      const regles = res.resultats.some(r => r.motif === 'REGLES');
-      st.innerHTML = regles
-        ? '<span class="text-danger">La base existe mais refuse l\'accès.<br>' +
-          'Dans la console Firebase : Realtime Database → Règles → ' +
-          '<code>{ "rules": { ".read": true, ".write": true } }</code> → Publier.</span>'
-        : '<span class="text-danger">Aucune base trouvée pour « ' + nom + ' ».<br>' +
-          'Vérifiez le nom dans la console Firebase (il ressemble à ' +
-          '<code>halid-shop-xxxxx</code>).</span>';
-    } catch (e) {
-      st.innerHTML = '<span class="text-danger">' + (e.message || e) + '</span>';
-    } finally {
-      btn.disabled = false;
-    }
-  };
-
-  async function finishRepair() {
-    const st = $('repairStatus');
-    st.innerHTML += '<br><i class="fas fa-circle-notch fa-spin"></i> Récupération des données…';
-    const res = await HalidCloud.syncNow({ force: true, silent: true });
-    if (res.ok) {
-      st.innerHTML = '<span class="text-success">Connexion rétablie ✔ ' +
-        (res.received > 0 ? res.received + ' donnée(s) récupérée(s).' : '') + '</span>';
-      refreshSyncCard();
-      setTimeout(() => location.reload(), 1500);
-    } else {
-      st.innerHTML = '<span class="text-danger">Adresse correcte, mais : ' +
-        (res.error || 'échec') + '</span>';
-    }
-  }
-
-  $('scDiagnose').onclick = async () => {
-    if (!window.HalidCloud || !HalidCloud.diagnose) return;
-    const btn = $('scDiagnose');
-    btn.disabled = true;
-    try {
-      const d = await HalidCloud.diagnose();
-      let txt = 'ÉTAT DE LA SYNCHRONISATION\n\n';
-      txt += 'Serveur : ' + (d.url || '(aucun)') + '\n';
-      txt += 'Internet : ' + (d.online ? 'oui' : 'NON') + '\n\n';
-
-      (d.etapes || []).forEach(e => {
-        txt += '• ' + e.etape + ' → ' + e.statut +
-          (e.ms !== undefined ? ' (' + e.ms + ' ms)' : '') +
-          (e.erreur ? ' — ' + e.erreur : '') + '\n';
-      });
-
-      if (d.snapshot && typeof d.snapshot === 'object') {
-        txt += '\nSur le serveur : ' + d.snapshot.comptes + ' compte(s), ' +
-          d.snapshot.rapports + ' rapport(s), ' + d.snapshot.caisse + ' opération(s)\n';
-        txt += 'Dernière publication : ' + (d.snapshot.misAJour || '?') + '\n';
-      } else if (d.snapshot) {
-        txt += '\nSur le serveur : ' + d.snapshot + '\n';
-      }
-
-      const loc = d.appareilLocal && d.appareilLocal.comptes;
-      if (loc) {
-        txt += '\nSur cet appareil : ' + loc.users + ' compte(s), ' +
-          loc.reports + ' rapport(s), ' + loc.movements + ' opération(s)\n';
-      }
-
-      txt += '\nRÉSULTAT : ' + (d.ok ? 'la connexion fonctionne' : 'PROBLÈME — ' + d.erreur);
-      alert(txt);
-      console.log('Diagnostic Halid Shop :', d);
-    } catch (e) {
-      alert('Diagnostic impossible : ' + (e.message || e));
-    } finally {
-      btn.disabled = false;
-    }
-  };
-
-  $('scSyncNow').onclick = async () => {
-    const btn = $('scSyncNow');
-    btn.disabled = true;
-    btn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Synchronisation…';
-    try {
-      const res = await HalidCloud.syncNow({ force: true, silent: true });
-      refreshSyncCard();
-      if (res.error) { alert('Synchronisation impossible\n\n' + res.error); return; }
-      if (res.received > 0) {
-        toast(res.received + ' nouvelle(s) donnée(s) récupérée(s).');
-        setTimeout(() => location.reload(), 900);
-      } else if (res.sent > 0) {
-        toast(res.sent + ' élément(s) envoyé(s). Les autres appareils les recevront.');
-      } else {
-        toast('Tout est déjà à jour.');
-      }
-    } catch (e) {
-      alert('Synchronisation impossible\n\n' + (e.message || e));
-    } finally {
-      btn.disabled = false;
-      btn.innerHTML = '<i class="fas fa-rotate me-1"></i>Synchroniser maintenant';
-    }
-  };
-
-  $('scRefresh').onclick = async () => {
-    if (!HalidCloud.isConfigured()) return;
-    $('scRefresh').classList.add('spin');
-    try {
-      const res = await HalidCloud.syncNow({ force: true, silent: true });
-      refreshSyncCard();
-      if (res.error) toast(res.error, 'error');
-      else if (res.received > 0) {
-        toast(res.received + ' nouvelle(s) donnée(s).');
-        setTimeout(() => location.reload(), 900);
-      } else toast('Tout est à jour.');
-    } catch (e) {
-      toast(String(e.message || e), 'error');
-    } finally {
-      $('scRefresh').classList.remove('spin');
-    }
-  };
-
-
-
-
   function bind() {
     document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => show(b.dataset.go));
     $('goProfile').onclick = () => show('profile');
     $('notifBtn').onclick = () => show('notifications');
     $('qaReport').onclick = () => action('report');
-    $('logoutBtn').onclick = $('rowLogout').onclick = () => {
-      if (confirm('Se déconnecter ?')) { localStorage.removeItem('halidShopCurrentUser'); location.href = 'index.html'; }
+    $('logoutBtn').onclick = $('rowLogout').onclick = async () => {
+      const ok = await UI.confirm({
+        titre: 'Se déconnecter ?',
+        texte: 'Vos données restent enregistrées sur cet appareil. Vous pourrez vous reconnecter à tout moment.',
+        icone: 'arrow-right-from-bracket', okText: 'Se déconnecter', annulerText: 'Rester connecté'
+      });
+      if (!ok) return;
+      localStorage.removeItem('halidShopCurrentUser');
+      location.href = 'index.html';
     };
     $('eyeBtn').onclick = revelerCaisse;
     /* Assistant : un seul point d'entrée, dans l'en-tête. */
@@ -1822,9 +1671,13 @@
           if (res.counts.transfers) d.push(res.counts.transfers + ' transfert(s)');
           if (res.counts.shortages) d.push(res.counts.shortages + ' manquant(s)');
           if (res.counts.users) d.push(res.counts.users + ' compte(s)');
-          alert('Fichier de synchronisation téléchargé ✔\n\n' + (d.join('\n') || 'Comptes') +
-            '\n\nEnvoyez ce fichier sur l\'autre appareil (WhatsApp, Bluetooth, e-mail),\n' +
-            'puis là-bas appuyez sur « Recevoir les données de l\'autre appareil ».');
+          await UI.alert({
+            titre: 'Fichier de synchronisation téléchargé',
+            texte: (d.join('\n') || 'Comptes') +
+              '\n\nEnvoyez ce fichier sur l’autre appareil (WhatsApp, Bluetooth, e-mail), ' +
+              'puis là-bas appuyez sur « Recevoir par fichier ».',
+            icone: 'paper-plane', ton: 'succes'
+          });
         }
       } catch (e) {
         console.error(e);
@@ -1843,24 +1696,30 @@
         const a = res.added;
         const ligne = (n, s) => (n ? n + ' ' + s + '\n' : '');
         if (res.totalAdded === 0) {
-          alert('Rien de nouveau ✔\n\nCet appareil avait déjà toutes les données de « ' +
-            res.device + ' ». Rien n\'a été modifié.');
+          await UI.alert({
+            titre: 'Rien de nouveau',
+            texte: 'Cet appareil avait déjà toutes les données de « ' + res.device + ' ». Rien n’a été modifié.',
+            icone: 'circle-check', ton: 'succes'
+          });
         } else {
-          alert('Synchronisation réussie ✔\n\n' +
-            'Reçu de l\'appareil « ' + res.device + ' » :\n\n' +
-            ligne(a.users, 'compte(s)') +
-            ligne(a.reports, 'rapport(s)') +
-            ligne(a.cash_movements, 'opération(s) de caisse') +
-            ligne(a.transfers, 'transfert(s)') +
-            ligne(a.shortages, 'manquant(s)') +
-            ligne(a.notifications, 'notification(s)') +
-            '\nAucune donnée existante n\'a été effacée.');
+          await UI.alert({
+            titre: 'Synchronisation réussie',
+            texte: 'Reçu de l’appareil « ' + res.device + ' » :\n\n' +
+              ligne(a.users, 'compte(s)') +
+              ligne(a.reports, 'rapport(s)') +
+              ligne(a.cash_movements, 'opération(s) de caisse') +
+              ligne(a.transfers, 'transfert(s)') +
+              ligne(a.shortages, 'manquant(s)') +
+              ligne(a.notifications, 'notification(s)') +
+              '\nAucune donnée existante n’a été effacée.',
+            icone: 'circle-check', ton: 'succes'
+          });
         }
         // Recharge pour que les pages affichent les nouvelles données.
         if (res.totalAdded > 0) location.reload();
       } catch (err) {
         console.error(err);
-        alert('Synchronisation impossible\n\n' + (err.message || err));
+        await UI.alert({ titre: 'Synchronisation impossible', texte: (err.message || String(err)), icone: 'triangle-exclamation', ton: 'attention' });
       }
     };
 
@@ -1876,17 +1735,26 @@
       const file = e.target.files[0];
       e.target.value = '';
       if (!file) return;
-      if (!confirm('Restaurer cette sauvegarde ?\n\n⚠️ Attention : les données actuellement sur CET appareil seront REMPLACÉES par celles du fichier.\n\nPour FUSIONNER sans rien perdre, utilisez plutôt « Recevoir les données de l\'autre appareil ».\n\nContinuer ?')) return;
+      const okRestaure = await UI.confirm({
+        titre: 'Restaurer cette sauvegarde ?',
+        texte: 'Les données actuellement sur CET appareil seront REMPLACÉES par celles du fichier.\n\n' +
+               'Pour FUSIONNER sans rien perdre, utilisez plutôt « Recevoir par fichier ».',
+        icone: 'upload', danger: true, okText: 'Restaurer', annulerText: 'Annuler'
+      });
+      if (!okRestaure) return;
       try {
         const res = await HalidDB.importDBFile(file);
         const s2 = res.stats;
-        alert('Import terminé ✔\n\n' +
-          s2.users + ' compte(s)\n' +
-          s2.reports + ' rapport(s)\n' +
-          s2.movements + ' mouvement(s) de caisse\n' +
-          s2.transfers + ' transfert(s)\n' +
-          s2.shortages + ' manquant(s)\n\n' +
-          'L\'application va se recharger.');
+        await UI.alert({
+          titre: 'Restauration terminée',
+          texte: s2.users + ' compte(s)\n' +
+            s2.reports + ' rapport(s)\n' +
+            s2.movements + ' mouvement(s) de caisse\n' +
+            s2.transfers + ' transfert(s)\n' +
+            s2.shortages + ' manquant(s)\n\n' +
+            'L’application va se recharger.',
+          icone: 'circle-check', ton: 'succes'
+        });
         localStorage.removeItem('halidShopCurrentUser');
         location.href = 'index.html';
       } catch (err) {
@@ -2008,14 +1876,20 @@
       const effacer = $('deleteHistory') && $('deleteHistory').checked;
 
       /* Double confirmation : l'action est irréversible. */
-      const premier = confirm(
-        'SUPPRIMER DÉFINITIVEMENT « ' + nom + ' » ?\n\n' +
-        'Ce compte ne pourra plus se connecter, sur aucun appareil.\n' +
-        (effacer
-          ? '⚠️ Son historique sera AUSSI effacé : ses rapports et opérations disparaîtront, et les totaux de caisse changeront.'
-          : 'Ses rapports et opérations resteront consultables.'));
+      const premier = await UI.confirm({
+        titre: 'Supprimer « ' + nom + ' » ?',
+        texte: 'Ce compte ne pourra plus se connecter, sur aucun appareil.\n\n' +
+          (effacer
+            ? 'Son historique sera AUSSI effacé : ses rapports et opérations disparaîtront, et les totaux de caisse changeront.'
+            : 'Ses rapports et opérations resteront consultables.'),
+        icone: 'user-xmark', danger: true, okText: 'Continuer', annulerText: 'Annuler'
+      });
       if (!premier) return;
-      const second = confirm('Dernière vérification : supprimer « ' + nom + ' » maintenant ?');
+      const second = await UI.confirm({
+        titre: 'Dernière vérification',
+        texte: 'Supprimer « ' + nom + ' » maintenant ? Cette action est irréversible.',
+        icone: 'triangle-exclamation', danger: true, okText: 'Supprimer', annulerText: 'Annuler'
+      });
       if (!second) return;
 
       b.disabled = true;

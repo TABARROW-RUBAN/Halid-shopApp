@@ -82,9 +82,9 @@
         <button class="link-b" data-go="profile">Gérer mon compte</button>
       </div>
       <div class="stats3">
-        <div><b id="stat-units">0</b><span id="stat-units-label">Unités vendues ce mois</span></div>
-        <div><b id="stat-am">0</b><span id="stat-am-label">Airtel Money ce mois</span></div>
-        <div><b id="stat-all">0</b><span id="stat-all-label">Rapports ce mois</span></div>
+        <div><b id="stat-units">0</b><span id="stat-units-label">Unités du mois</span></div>
+        <div><b id="stat-am">0</b><span id="stat-am-label">Airtel Money</span></div>
+        <div><b id="stat-all">0</b><span id="stat-all-label">Rapports</span></div>
       </div>
       <div class="btn2">
         <button class="btn-pink" id="qaReport"><i class="fas fa-file-circle-plus me-2"></i>Nouveau rapport</button>
@@ -92,13 +92,13 @@
       </div>
     </div>
     <div class="card-w money">
-      <h6><i class="fas fa-vault me-2"></i>Total en caisse — <span id="mShopName"></span></h6>
+      <h6><i class="fas fa-vault me-2"></i>Total en caisse</h6>
       <div class="row-m"><span>USD</span><b id="mUsd">••••••</b></div>
       <div class="row-m"><span>FCFA</span><b id="mFc">••••••</b></div>
       <button class="eye" id="eyeBtn" aria-label="Afficher le total de la caisse"><i class="fas fa-eye"></i></button>
     </div>
     <p class="small text-muted text-center mb-3" id="mCaisseHint" style="margin-top:-6px">
-      Depuis la création de l'entreprise. Appuyez sur l'œil pour révéler.
+      Tout depuis le début. L'œil demande votre mot de passe.
     </p>
     <div class="sec-h"><span>Actions rapides</span></div>
     <div class="card-w"><div class="grid4" id="quick"></div></div>
@@ -143,7 +143,7 @@
 
 <!-- FINANCE / CAISSE -->
 <section id="section-finance" class="page pad pt-3">
-  <div class="sec-h"><span>Finance &amp; Caisse</span>
+  <div class="sec-h"><span>Caisse</span>
     <div class="d-flex gap-2">
       <button class="btn-ghost" id="btnPdfFinance"><i class="fas fa-file-pdf me-1"></i>PDF</button>
       <button class="btn-red" id="btnNewMovement"><i class="fas fa-plus me-1"></i>Mouvement</button>
@@ -187,20 +187,20 @@
         <div class="fin-kpi"><span>Sorties USD</span><b id="kpiOutUsd">0</b></div>
       </div>
       <div class="card-w">
-        <div class="sec-h" style="margin-top:0"><span>Derniers mouvements</span></div>
+        <div class="sec-h" style="margin-top:0"><span>Mouvements</span></div>
         <div id="finMovements"></div>
       </div>
     </div>
     <div>
       <div class="card-w">
-        <div class="sec-h" style="margin-top:0"><span>Transferts d'unités</span>
+        <div class="sec-h" style="margin-top:0"><span>Transferts</span>
           <button class="btn-red" id="btnNewTransfer" style="padding:5px 12px;font-size:.78rem"><i class="fas fa-plus me-1"></i>Transférer</button>
         </div>
         <p class="text-muted small mb-2">Sortie d'unités de <b>Bulongo</b> (maison mère) vers <b>Mutwanga</b>.</p>
         <div id="transfersList"></div>
       </div>
       <div class="card-w">
-        <div class="sec-h" style="margin-top:0"><span>Répartition par catégorie</span></div>
+        <div class="sec-h" style="margin-top:0"><span>Par catégorie</span></div>
         <div id="finCategories"></div>
       </div>
     </div>
@@ -209,7 +209,7 @@
 
 <!-- MANQUANTS -->
 <section id="section-shortages" class="page pad pt-3">
-  <div class="sec-h"><span>Manquants &amp; pertes</span>
+  <div class="sec-h"><span>Manquants</span>
     <button class="btn-red" id="btnNewShortage"><i class="fas fa-plus me-1"></i>Déclarer</button>
   </div>
   <div class="card-w mb-3">
@@ -243,7 +243,7 @@
 
 <!-- NOTIFICATIONS -->
 <section id="section-notifications" class="page pad pt-3">
-  <div class="sec-h"><span>Boîte de notifications</span>
+  <div class="sec-h"><span>Notifications</span>
     <button class="btn-ghost" id="btnMarkAllRead"><i class="fas fa-check-double me-1"></i>Tout lire</button>
   </div>
   <div class="alert alert-light border py-2 px-3 small mb-2">
@@ -314,63 +314,24 @@
             <div class="sc-title" id="scTitle">Synchronisation</div>
             <div class="sc-sub" id="scSub">Connexion…</div>
           </div>
-          <button class="sc-refresh" id="scRefresh" aria-label="Synchroniser maintenant">
-            <i class="fas fa-rotate"></i>
-          </button>
         </div>
         <div class="sc-info">
           <span>Dernière synchronisation</span><b id="scLast">jamais</b>
         </div>
-        <button class="btn-outline-red w-100 mt-2" id="scSyncNow">
-          <i class="fas fa-rotate me-1"></i>Synchroniser maintenant
-        </button>
-        <button class="row-link" id="scDiagnose">
-          <i class="fas fa-stethoscope"></i>Voir l'état de la connexion
-        </button>
-        <button class="row-link" id="scRepair">
-          <i class="fas fa-key"></i>Réparer la connexion
-        </button>
-        <button class="row-link" id="scWipe">
-          <i class="fas fa-broom"></i>Repartir de zéro sur tous les appareils
-        </button>
-      </div>
-
-      <!-- Réparation : une seule information à fournir (nom du projet Firebase) -->
-      <div class="modal fade" id="repairModal" tabindex="-1">
-        <div class="modal-dialog modal-dialog-centered">
-          <div class="modal-content">
-            <div class="modal-header border-0 pb-0">
-              <h6 class="modal-title fw-bold">Réparer la connexion</h6>
-              <button class="btn-close" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body">
-              <p class="small text-muted mb-2">
-                Le serveur ne répond pas. Entrez le <b>nom du projet</b> Firebase
-                (celui qui apparaît dans la console, en haut de la
-                « Realtime Database »). L'application cherchera toute seule
-                la bonne adresse.
-              </p>
-              <input type="text" class="form-control mb-2" id="repairName"
-                     placeholder="Ex : halid-shop-5f2c1" autocomplete="off"
-                     autocapitalize="none" spellcheck="false">
-              <div class="small text-muted" id="repairStatus"></div>
-            </div>
-            <div class="modal-footer border-0 pt-0">
-              <button class="btn btn-light" data-bs-dismiss="modal">Annuler</button>
-              <button class="btn-red" id="repairGo">Chercher</button>
-            </div>
-          </div>
+        <div class="sc-auto-note">
+          <i class="fas fa-wifi"></i>
+          <span>Automatique : tout part et revient tout seul, même après une
+          coupure de réseau. Aucun bouton à presser.</span>
         </div>
       </div>
 
       <div class="row-hint">
         <i class="fas fa-circle-info"></i>
-        Sans synchronisation, les données restent sur l'appareil. Les deux
-        boutons ci-dessous restent disponibles si besoin : ils
-        <b>ajoutent</b> les nouveautés, ils n'effacent jamais rien.
+        Copie de secours sur une clé USB ou un autre téléphone. Sans objet
+        au quotidien : la synchronisation est automatique.
       </div>
-      <button class="row-i" id="rowSyncSend"><i class="fas fa-paper-plane"></i>Envoyer par fichier<i class="fas fa-chevron-right chev"></i></button>
-      <button class="row-i" id="rowSyncReceive"><i class="fas fa-inbox"></i>Recevoir par fichier<i class="fas fa-chevron-right chev"></i></button>
+      <button class="row-i" id="rowSyncSend"><i class="fas fa-paper-plane"></i>Copier les données dans un fichier<i class="fas fa-chevron-right chev"></i></button>
+      <button class="row-i" id="rowSyncReceive"><i class="fas fa-inbox"></i>Lire un fichier de données<i class="fas fa-chevron-right chev"></i></button>
       <input type="file" id="syncFile" accept=".halidsync,application/json" hidden>
       <button class="row-i" id="rowExport"><i class="fas fa-download"></i>Sauvegarde complète (.sqlite)<i class="fas fa-chevron-right chev"></i></button>
       <button class="row-i" id="rowImport"><i class="fas fa-upload"></i>Restaurer une sauvegarde<i class="fas fa-chevron-right chev"></i></button>
@@ -600,6 +561,7 @@
 <script src="vendor/js/jspdf.umd.min.js"></script>
 <script src="pdf.js"></script>
 <script src="vendor/js/bootstrap.bundle.min.js"></script>
+<script src="ui.js"></script>
 <script src="assistant.js"></script>
 <script src="app.js"></script>
 </body>

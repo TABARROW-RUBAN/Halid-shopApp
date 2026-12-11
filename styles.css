@@ -919,3 +919,25 @@ html.pwa-standalone body {
   padding: 10px 0 2px;
 }
 .sync-link i { color: var(--primary); }
+
+
+/* ===================== NOTE « SYNCHRONISATION AUTOMATIQUE » =====================
+   Remplace les boutons de synchronisation du profil : une seule phrase
+   tranquille, avec un point lumineux. */
+.sc-auto-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 12px;
+  padding: 11px 13px;
+  background: #eef6ff;
+  border-radius: 12px;
+  color: #2b4a72;
+  font-size: 0.79rem;
+  line-height: 1.45;
+}
+.sc-auto-note i { color: #1d4ed8; margin-top: 2px; font-size: .85rem; }
+.sc-card.live .sc-auto-note { background: #e9f9ef; color: #166534; }
+.sc-card.live .sc-auto-note i { color: #15803d; }
+.sc-card.wait .sc-auto-note { background: #fff6e0; color: #8a5300; }
+.sc-card.wait .sc-auto-note i { color: #b45309; }

@@ -425,8 +425,12 @@ function notifyDataChanged(table, rowId, action) {
       );
     }
 
-    if (typeof window !== 'undefined' && window.HalidCloud && window.HalidCloud.scheduleSync) {
-      window.HalidCloud.scheduleSync();
+    if (typeof window !== 'undefined' && window.HalidCloud) {
+      /* On note qu'il y a quelque chose à envoyer : c'est ce drapeau qui
+         déclenche les nouvelles tentatives automatiques tant que le réseau
+         n'est pas revenu (voir cloud.js). */
+      if (window.HalidCloud.marquerAEnvoyer) window.HalidCloud.marquerAEnvoyer();
+      if (window.HalidCloud.scheduleSync) window.HalidCloud.scheduleSync();
     }
   } catch (e) { /* la synchronisation ne doit jamais gêner la saisie */ }
 }
@@ -996,10 +1000,12 @@ function syncDecodeBlob(value) {
  * trajets le même jour, dans la même catégorie, donnaient une seule ligne.
  */
 const SYNC_ROW_KEY = {
-  /* Un rapport est identifiable par sa boutique, son type et sa date. Deux
-     appareils peuvent saisir le même type le même jour : c'est l'AUTEUR qui
-     les distingue (voir `auteurDifferent`), pas la clé — les numéros
-     d'auteur varient d'un appareil à l'autre. */
+  /* Un rapport est identifiable par sa boutique, son type et sa date.
+     ATTENTION : ce n'est PAS une clé unique — deux rapports du même type le
+     même jour existent (deux employés). La comparaison par cette clé sert
+     seulement à retrouver « le même rapport » pour une correction ; quand
+     plusieurs lignes locales y répondent, on les traite individuellement
+     (voir `findLocalCandidates`) au lieu d'en écraser une. */
   reports: ['shop', 'type', 'report_date'],
   /* Les autres tables peuvent contenir plusieurs lignes le même jour : on
      ajoute une colonne de contenu qui les distingue. Deux lignes ne sont
@@ -1096,15 +1102,39 @@ function findLocalCandidates(table, remote) {
     if (trouve.length) return trouve;
   }
 
-  /* 2. Repli sur la clé naturelle, pour les lignes créées avant l'uid. */
+  /* 2. Repli sur la clé naturelle, pour les lignes créées avant l'uid.
+     ------------------------------------------------------------------
+     PIÈGE CORRIGÉ (perte de données entre appareils).
+     La clé des rapports (boutique + type + date) n'est pas unique : deux
+     employés peuvent faire un rapport du même type le même jour. Avec
+     plusieurs lignes candidates, la fusion en choisissait UNE et la
+     remplaçait — le rapport de l'autre disparaissait, y compris de son
+     propre appareil après synchronisation.
+     Désormais : une ligne locale ne peut être « la même » que si elle
+     porte le MÊME uid, ou si elle n'a pas d'uid (ligne ancienne). Les
+     lignes appartenant visiblement à une autre saisie sont écartées.
+     ------------------------------------------------------------------ */
+  let candidats = [];
   const keys = SYNC_ROW_KEY[table];
   if (keys && keys.every(k => remote[k] !== undefined && remote[k] !== null)) {
     const where = keys.map(k => `${k} = ?`).join(' AND ');
     const vals = keys.map(k => syncDecodeBlob(remote[k]));
-    return dbAll(`SELECT * FROM ${table} WHERE ${where}`, vals) || [];
+    candidats = dbAll(`SELECT * FROM ${table} WHERE ${where}`, vals) || [];
+  } else {
+    /* Sans clé naturelle : on compare le contenu complet. */
+    candidats = syncRows(table).filter(l => sameRowContent(table, l, remote));
   }
-  /* Sans clé naturelle : on compare le contenu complet. */
-  return syncRows(table).filter(l => sameRowContent(table, l, remote));
+
+  const uidDistant = remote.uid ? String(remote.uid) : '';
+  if (uidDistant) {
+    /* On ne garde que : la ligne de même uid, ou une ligne SANS uid
+       (créée avant que l'identité stable n'existe). Toute autre ligne est
+       une saisie différente qui doit rester intacte. */
+    const filtres = candidats.filter(l => !l.uid || String(l.uid) === uidDistant);
+    if (filtres.length) return filtres;
+    return [];        /* aucune correspondance : ce sera une INSERTION */
+  }
+  return candidats;
 }
 
 /**
@@ -1146,6 +1176,38 @@ function nomAuteur(userId) {
     const u = dbGet('SELECT username FROM users WHERE id = ?', [userId]);
     return u && u.username ? String(u.username) : '';
   } catch (e) { return ''; }
+}
+
+/**
+ * Combien de lignes le contenu EN LIGNE possède-t-il et que cet appareil
+ * n'a pas encore ? (Comparaison sur l'identité stable `uid`.)
+ *
+ * Sert au contrôle après envoi : si le serveur contient quelque chose que
+ * nous n'avons pas, c'est qu'un autre appareil vient de publier — et notre
+ * propre publication peut avoir effacé sa ligne. On fusionne donc avant de
+ * republier.
+ */
+function compterManquantsDistant(tablesDistantes) {
+  const tables = tablesDistantes || {};
+  let manquants = 0;
+  Object.keys(tables).forEach(table => {
+    if (!SYNC_TABLES.includes(table)) return;
+    const lignes = tables[table];
+    if (!Array.isArray(lignes)) return;
+    let locales = [];
+    try { locales = syncRows(table) || []; } catch (e) { locales = []; }
+    /* On compare par uid ; à défaut, par identifiant numérique. */
+    const connues = new Set();
+    locales.forEach(r => { if (r.uid) connues.add('u:' + r.uid); });
+    const connuesIds = new Set(locales.map(r => String(r.id)));
+    lignes.forEach(r => {
+      if (!r) return;
+      if (r.uid && connues.has('u:' + r.uid)) return;
+      if (!r.uid && r.id !== undefined && connuesIds.has(String(r.id))) return;
+      manquants++;
+    });
+  });
+  return manquants;
 }
 
 async function mergeSyncPack(pack, opts = {}) {
@@ -1335,26 +1397,64 @@ async function mergeSyncPack(pack, opts = {}) {
         !sameRowContent(table, candidates[0], row) ? candidates[0] : null;
 
       /* 0 bis. LE PIÈGE DES « DEUX SAISIES DU MÊME TYPE LE MÊME JOUR ».
+         ------------------------------------------------------------------
          Deux employés peuvent chacun faire un rapport du même type le même
-         jour : leurs lignes ont la même clé naturelle ET la même signature
-         (l'auteur n'entre pas dans la signature). La seconde était donc
-         classée « déjà reçue » et JETÉE : un rapport saisi disparaissait
-         pour tout le monde (« 3 rapports faits, 2 arrivés »).
-         Si l'auteur est une autre personne, c'est une ligne distincte : on
-         l'insère avant tout test de doublon. */
-      if (table === 'reports' && candidates.length === 1 &&
-          auteurDifferent(candidates[0], row, userMap)) {
-        let nouveau = null;
-        try { nouveau = insertRow(table, row); }
-        catch (e) {
-          console.warn('Insertion ' + table + ' impossible :', e && e.message);
-          failed[table] = (failed[table] || 0) + 1;
+         jour. La clé naturelle ne suffit donc pas à dire « c'est le même ».
+         Trois cas à distinguer :
+           a) le même rapport, CORRIGÉ ailleurs   -> on met à jour l'existant ;
+           b) le MÊME auteur, autre date          -> nouveau rapport ;
+           c) un AUTRE auteur, même date          -> nouveau rapport.
+         Dans (b) et (c) on insère : sinon le rapport disparaissait.
+         On ne se fie plus à l'uid seul, car une ligne créée hors ligne sur
+         deux appareils ne le porte pas encore.
+         ------------------------------------------------------------------ */
+      if (table === 'reports' && candidates.length === 1) {
+        const locale = candidates[0];
+        const memeAuteur = !auteurDifferent(locale, row, userMap);
+        const memeDate = String(locale.report_date || '') === String(row.report_date || '');
+        const memeType = String(locale.type || '') === String(row.type || '');
+        const memeShop = String(locale.shop || '') === String(row.shop || '');
+        const uidIdentique = !!(locale.uid && row.uid && String(locale.uid) === String(row.uid));
+        const memeContenu = sameRowContent(table, locale, row);
+        const dateLocale = locale.updated_at || '';
+        const dateDistante = row.updated_at || '';
+
+        if (memeAuteur && memeDate && memeType && memeShop && !uidIdentique && !memeContenu) {
+          /* Même personne, même jour, même type, même boutique, mais contenu
+             différents et pas d'identité commune : c'est une AUTRE saisie de
+             cette personne (elle peut en faire plusieurs). On insère. */
+          let nouveau = null;
+          try { nouveau = insertRow(table, row); }
+          catch (e) {
+            console.warn('Insertion ' + table + ' impossible :', e && e.message);
+            failed[table] = (failed[table] || 0) + 1;
+            continue;
+          }
+          added[table] = (added[table] || 0) + 1;
+          noteReceived(key);
+          if (row.id != null) reportMap[row.id] = nouveau;
           continue;
         }
-        added[table] = (added[table] || 0) + 1;
-        noteReceived(key);
-        if (row.id != null) reportMap[row.id] = nouveau;
-        continue;
+
+        if (!memeAuteur || !memeShop || !memeType) {
+          /* Autre auteur (ou autre boutique/type) : ligne distincte. */
+          let nouveau = null;
+          try { nouveau = insertRow(table, row); }
+          catch (e) {
+            console.warn('Insertion ' + table + ' impossible :', e && e.message);
+            failed[table] = (failed[table] || 0) + 1;
+            continue;
+          }
+          added[table] = (added[table] || 0) + 1;
+          noteReceived(key);
+          if (row.id != null) reportMap[row.id] = nouveau;
+          continue;
+        }
+
+        if (memeAuteur && !memeDate && uidIdentique) {
+          /* Même rapport (même identité) dont la DATE a été corrigée : c'est
+             une modification, on la laisse au traitement normal plus bas. */
+        }
       }
 
       /* 1. Une ligne correspondante existe-t-elle ici, avec EXACTEMENT le
@@ -2161,7 +2261,9 @@ function bornesMois(dateStr) {
   return {
     from: premier.getFullYear() + '-' + deux(premier.getMonth() + 1) + '-' + deux(premier.getDate()),
     to: dernier.getFullYear() + '-' + deux(dernier.getMonth() + 1) + '-' + deux(dernier.getDate()),
-    label: premier.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })
+    label: premier.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }),
+    /* Version courte pour les libellés de cartes : « décembre ». */
+    court: premier.toLocaleDateString('fr-FR', { month: 'long' })
   };
 }
 
@@ -2237,5 +2339,7 @@ window.HalidDB = {
   /* Caisse */
   CASH_CATEGORIES, addCashMovement, cashSummary, paymentsByBeneficiary,
   /* Manquants */
-  SHORTAGE_KINDS, SHORTAGE_CAUSES, addShortage, shortagesSummary
+  SHORTAGE_KINDS, SHORTAGE_CAUSES, addShortage, shortagesSummary,
+  /* Synchronisation : comparaison avec le contenu en ligne */
+  compterManquantsDistant
 };
