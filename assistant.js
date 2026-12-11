@@ -14,6 +14,10 @@
 (function () {
   'use strict';
 
+  /* La version est écrite ICI, une seule fois : elle sert à la fois à
+     l'afficher, au diagnostic et aux vérifications automatiques. */
+  const VERSION = '30';
+
   /* ---------- Utilitaires ---------- */
   const norm = s => String(s || '')
     .toLowerCase()
@@ -200,11 +204,44 @@
   }
 
   /* ---------- Le moteur de réponse ---------- */
+  /* ------------------------------------------------------------------
+     LE MOTEUR NE DOIT JAMAIS LEVER D'EXCEPTION.
+
+     Avant, `repondre()` appelait `norm()` puis `fautes()` avant tout
+     garde-fou : si la correction orthographique échouait (donnée
+     illisible, mot très long, mémoire insuffisante sur un téléphone
+     modeste), l'erreur remontait. La bulle d'attente restait alors à
+     l'écran pour toujours — les trois points qui tournent, sans réponse.
+     Désormais le corps est enveloppé : quoi qu'il arrive, une chaîne est
+     renvoyée.
+     ------------------------------------------------------------------ */
   function repondre(question) {
+    try {
+      return repondreCore(question);
+    } catch (e) {
+      console.error('[Assistant] moteur :', e);
+      dernierErreur = (e && (e.message || String(e))) || 'erreur inconnue';
+      return { texte: phraseSecours(e) };
+    }
+  }
+
+  /** Message de secours : il ne dépend d'AUCUNE donnée. */
+  function phraseSecours(e) {
+    const m = String((e && (e.message || e)) || '').slice(0, 120);
+    return 'Je n\'ai pas pu préparer la réponse' + (m ? ' (' + m + ')' : '') + '.\n\n' +
+      'Vous pouvez quand même utiliser l\'application normalement : tous les\n' +
+      'écrans restent disponibles. Réessayez en une phrase courte, ou\n' +
+      'appuyez sur une suggestion ci-dessous.';
+  }
+
+  function repondreCore(question) {
     const q = norm(question);
     if (!q) return { texte: 'Écrivez votre question, je vous réponds.' };
 
-    const correction = fautes(question);
+    /* La correction orthographique est un CONFORT, jamais une condition :
+       si elle échoue, on répond quand même. */
+    let correction = [];
+    try { correction = fautes(question) || []; } catch (e) { correction = []; }
 
     /* Salutations et remerciements */
     if (/^(bonjour|salut|bonsoir|hello|coucou)\b/.test(q)) {
@@ -270,7 +307,7 @@
       '<div class="ia-panneau" role="dialog" aria-label="Assistant Halid Shop">' +
       '  <div class="ia-tete">' +
       '    <div class="ia-avatar"><i class="fas fa-robot"></i></div>' +
-      '    <div class="ia-titre"><b>Assistant Halid Shop</b><small>Données réelles · v28</small></div>' +
+      '    <div class="ia-titre"><b>Assistant Halid Shop</b><small>Données réelles · v' + VERSION + '</small></div>' +
       '    <button class="ia-info" data-ia="diagnostic" aria-label="Diagnostic" title="Diagnostic">' +
       '      <i class="fas fa-circle-info"></i></button>' +
       '    <button class="ia-x" data-ia="fermer" aria-label="Fermer"><i class="fas fa-xmark"></i></button>' +
@@ -285,6 +322,26 @@
       '  </form>' +
       '</div>';
     document.body.appendChild(racine);
+
+    /* ------------------------------------------------------------------
+       L'INTERFACE D'ABORD, LES BRANCHEMENTS ENSUITE.
+
+       Tant que les lignes qui suivent ne sont pas toutes exécutées, les
+       boutons ne font RIEN : celui du haut comme celui du bas. Si quoi que
+       ce soit échouait au milieu du branchement, on obtenait exactement
+       ce qui est signalé : une fenêtre qui s'ouvre, mais dont aucun bouton
+       ne réagit. On branche donc chaque élément séparément, et un échec
+       sur l'un n'empêche jamais les autres de fonctionner.
+       ------------------------------------------------------------------ */
+    const sur = (sel, quoi, faire) => {
+      try {
+        const el = racine.querySelector(sel);
+        if (!el) return;
+        if (quoi === 'pointerup') { el.addEventListener('pointerup', faire); return; }
+        const motif = 'on' + quoi;
+        el[motif] = faire;
+      } catch (e) { console.warn('[Assistant] branchement ' + sel + ' :', e); }
+    };
 
     const corps = racine.querySelector('#iaCorps');
     const sug = racine.querySelector('#iaSug');
@@ -340,58 +397,38 @@
       return d;
     };
 
+    /* ------------------------------------------------------------------
+       LA RÉPONSE EST ÉCRITE DANS LA SECONDE, SANS AUCUN MINUTEUR.
+
+       Avant : un `setTimeout` (puis un `requestAnimationFrame`) préparait
+       la réponse « un peu plus tard ». Si ce minuteur n'était pas honoré
+       — onglet en arrière-plan, économie d'énergie du téléphone,
+       navigateur qui gèle le script — la bulle d'attente restait À
+       JAMAIS. C'est exactement le symptôme : trois points qui tournent,
+       puis rien.
+
+       Le calcul de la réponse est instantané (quelques millisecondes) :
+       plus aucune raison de le différer. On affiche la question, puis la
+       réponse, dans le même souffle. Il n'existe plus aucun chemin par
+       lequel la réponse pourrait ne pas s'afficher.
+       ------------------------------------------------------------------ */
     const demander = (texte) => {
       const t = String(texte || '').trim();
       if (!t) return;
       bulle('moi', t);
 
-      /* --------------------------------------------------------------
-         LA MÊME BULLE SERT D'ATTENTE PUIS DE RÉPONSE.
-
-         Avant : on ajoutait trois points, puis on supprimait cet élément
-         et on ajoutait une AUTRE bulle. Si ce deuxième ajout échouait sur
-         le téléphone, les points restaient à l'écran pour toujours et
-         aucune réponse n'apparaissait — exactement le défaut signalé.
-         Désormais il n'y a AUCUN ajout après coup : la bulle déjà
-         présente est remplie. Impossible qu'elle reste vide.
-         -------------------------------------------------------------- */
       const reponse = bulle('ia', '');
-      reponse.innerHTML = '<span class="ia-point"></span><span class="ia-point"></span><span class="ia-point"></span>';
-      reponse.classList.add('ia-attente');
-      defiler();
-
-      const ecrireReponse = () => {
-        reponse.classList.remove('ia-attente');
-        let txt = '';
-        try {
-          const r = repondre(t);
-          if (r && typeof r.texte === 'string') txt = r.texte;
-        } catch (e) {
-          console.error('[Assistant] réponse impossible :', e);
-          dernierErreur = (e && (e.message || String(e))) || 'erreur inconnue';
-          txt = '';
-        }
-        if (!txt || !txt.trim()) {
-          /* Jamais de silence : on explique ce qu'on sait faire. */
-          txt = 'Je n\'ai pas bien compris cette question.\n\n' +
-            'Essayez avec un de ces mots :\n' +
-            '• combien en caisse ?\n• unités vendues ce mois ?\n' +
-            '• combien de manquants ?\n• Airtel Money ce mois ?';
-        }
-        remplir(reponse, txt);
-        defiler();
-      };
-
-      /* Le calcul est SYNCHRONE : on le fait tout de suite, après avoir
-         laissé le navigateur peindre les trois points (deux trames). */
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => setTimeout(() => {
-          try { ecrireReponse(); }
-          catch (e) { try { reponse.textContent = 'Erreur : ' + (e.message || e); } catch (e2) {} }
-        }, 90));
-      } else {
-        setTimeout(ecrireReponse, 90);
+      let txt = '';
+      try {
+        const r = repondre(t);
+        if (r && typeof r.texte === 'string') txt = r.texte;
+      } catch (e) {
+        console.error('[Assistant] réponse impossible :', e);
+        dernierErreur = (e && (e.message || String(e))) || 'erreur inconnue';
       }
+      if (!txt || !txt.trim()) txt = phraseSecours(dernierErreur);
+      remplir(reponse, txt);
+      defiler();
     };
 
     /* Envoi unique, quelle que soit la manière d'appuyer :
@@ -403,25 +440,33 @@
       demander(v);
     };
 
-    racine.querySelector('#iaForm').onsubmit = (e) => {
-      e.preventDefault();
-      envoyer();
-    };
-    racine.querySelector('#iaEnvoyer').onclick = (e) => {
-      e.preventDefault();
-      envoyer();
-    };
-    /* Sur certains téléphones, la touche Entrée du clavier ne déclenche pas
-       l'envoi du formulaire : on l'écoute directement. */
-    racine.querySelector('#iaSaisie').addEventListener('keydown', (e) => {
+    /* ---- Branchements, un par un, chacun protégé ---- */
+    sur('#iaForm', 'submit', (e) => { e.preventDefault(); envoyer(); });
+
+    /* L'envoi est AUSSI attaché au doigt (pointerup) : sur certains
+       téléphones, l'événement « click » n'arrive pas jusqu'au bouton du
+       bas de l'écran, masqué par la barre du navigateur. */
+    sur('#iaEnvoyer', 'click', (e) => { e.preventDefault(); envoyer(); });
+    sur('#iaEnvoyer', 'pointerup', (e) => { e.preventDefault(); envoyer(); });
+
+    sur('#iaSaisie', 'keydown', (e) => {
       if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); envoyer(); }
     });
-    racine.querySelectorAll('[data-ia="fermer"]').forEach(x => { x.onclick = fermer; });
-    racine.querySelectorAll('[data-ia="diagnostic"]').forEach(x => {
-      x.onclick = () => {
+
+    racine.querySelectorAll('[data-ia="fermer"]').forEach(function (x) {
+      x.onclick = function () { try { fermer(); } catch (e) {} };
+    });
+    racine.querySelectorAll('[data-ia="diagnostic"]').forEach(function (x) {
+      /* Le bouton doit répondre même si le diagnostic lui-même échoue. */
+      const agir = function (ev) {
+        try { if (ev && ev.preventDefault) ev.preventDefault(); } catch (e) {}
         try { diagnostic(); }
-        catch (e) { bulle('ia', 'Diagnostic impossible : ' + (e.message || e)); }
+        catch (e) {
+          try { bulle('ia', 'Diagnostic impossible : ' + (e && (e.message || e))); } catch (e2) {}
+        }
       };
+      x.onclick = agir;
+      try { x.addEventListener('pointerup', agir); } catch (e) {}
     });
 
     /* Message d'accueil, une seule fois. */
@@ -429,7 +474,7 @@
       'Je peux lire vos données : caisse, ventes, Airtel Money, manquants, comptes. ' +
       'Demandez-moi ce que vous voulez, et je vous réponds poliment.');
 
-    afficherSuggestions();
+    try { afficherSuggestions(); } catch (e) { console.warn('[Assistant] suggestions :', e); }
     return racine;
   }
 
@@ -464,16 +509,17 @@
   }
 
   function open() {
-    construire();
-    racine.classList.add('ouvert');
-    ajusterEcran();
-    suivreClavier(true);
-    /* Le bouton retour du téléphone ferme l'assistant au lieu de quitter. */
-    if (window.UI && UI.retour) UI.retour.pousser('assistant', fermer);
-    setTimeout(() => {
-      const c = racine.querySelector('#iaSaisie');
-      if (c && window.innerWidth > 700) c.focus();
-    }, 260);
+    /* Chaque étape est protégée : si l'ajustement au clavier échouait sur
+       un téléphone, la fenêtre doit MALGRÉ TOUT s'ouvrir et répondre. */
+    try { construire(); } catch (e) { console.error('[Assistant] construction :', e); }
+    if (!racine) return;                      /* rien à afficher : on sort proprement */
+    try { racine.classList.add('ouvert'); } catch (e) {}
+    try { ajusterEcran(); } catch (e) {}
+    try { suivreClavier(true); } catch (e) {}
+    try { if (window.UI && UI.retour) UI.retour.pousser('assistant', fermer); } catch (e) {}
+    /* Le curseur n'est PAS placé automatiquement sur téléphone : ouvrir le
+       clavier tout de suite cacherait la moitié de l'écran. L'utilisateur
+       tape quand il veut. */
   }
 
   function fermer(silencieux) {
@@ -495,7 +541,7 @@
     const vv = window.visualViewport;
     const l = [
       '**Diagnostic de l\'assistant**',
-      'Version : ' + 'v28',
+      'Version : ' + VERSION,
       'Navigateur : ' + (navigator.userAgent || '?'),
       'Écran : ' + (window.screen ? window.screen.width + '×' + window.screen.height : '?') +
         ' · fenêtre : ' + window.innerWidth + '×' + window.innerHeight +
@@ -506,6 +552,15 @@
         try {
           const r = repondre('combien en caisse');
           return (r && r.texte) ? 'OK — « ' + String(r.texte).replace(/\s+/g, ' ').slice(0, 70) + '… »' : 'ÉCHEC (réponse vide)';
+        } catch (e) { return 'ÉCHEC — ' + (e.message || e); }
+      })(),
+      'Boutons branchés : ' + (function () {
+        try {
+          return [['fermer', '#ia-x'], ['diagnostic', '.ia-info'], ['envoyer', '#iaEnvoyer']]
+            .map(function (p) {
+              const el = racine && racine.querySelector(p[1]);
+              return p[0] + '=' + (el && el.onclick ? 'oui' : 'NON');
+            }).join(' · ');
         } catch (e) { return 'ÉCHEC — ' + (e.message || e); }
       })()
     ];
@@ -527,7 +582,7 @@
     return txt;
   }
 
-  window.Assistant = { open, fermer, montrer, repondre, diagnostic, VERSION: '28' };
+  window.Assistant = { open, fermer, montrer, repondre, diagnostic, VERSION: VERSION };
 
   /* ---------- Styles ---------- */
   const style = document.createElement('style');

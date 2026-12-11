@@ -38,7 +38,11 @@
      Une temporisation adaptative évite de marteler le serveur quand il ne
      se passe rien, sans jamais dépasser quelques secondes. */
   const MIN_PUSH_INTERVAL_MS = 700;
-  const AUTO_REFRESH_MS = 500;
+  /* Intervalle de la synchronisation de fond.
+     Réduit à 400 ms : une modification faite sur un appareil doit
+     apparaître sur l'autre presque aussitôt. Les appels sont fusionnés
+     (file d'attente interne), donc cela ne surcharge pas le serveur. */
+  const AUTO_REFRESH_MS = 400;
 
   let running = false;
   /* Y a-t-il des écritures locales pas encore parties au serveur ?
