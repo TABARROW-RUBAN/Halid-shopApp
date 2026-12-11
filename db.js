@@ -790,6 +790,31 @@ function nouveauUid() {
  * Appelé au démarrage et après chaque fusion : toute ligne possède donc une
  * identité, y compris celles créées par une ancienne version.
  */
+/* ------------------------------------------------------------------
+   L'IDENTITÉ STABLE D'UNE LIGNE (`uid`).
+
+   Elle doit être UNIQUE, ligne par ligne, sur toute la base. Elle est
+   générée en JavaScript et non par `randomblob()` dans un UPDATE groupé :
+   cet UPDATE pouvait donner le MÊME identifiant à plusieurs lignes d'une
+   même requête, ce qui faisait passer des saisies différentes pour « la
+   même ligne » — une saisie en écrasait alors une autre lors de la
+   synchronisation.
+   ------------------------------------------------------------------ */
+function nouvelUid() {
+  try {
+    const c = (typeof crypto !== 'undefined' && crypto && typeof crypto.getRandomValues === 'function')
+      ? crypto : null;
+    if (c) {
+      const a = new Uint8Array(8);
+      c.getRandomValues(a);
+      return Array.from(a).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch (e) { /* on retombe sur Math.random */ }
+  let s = '';
+  for (let i = 0; i < 16; i++) s += Math.floor(Math.random() * 16).toString(16);
+  return s;
+}
+
 function attribuerUids(force) {
   eventEnsureSchema();
   /* Toute table synchronisée doit avoir sa colonne uid, même si la migration
@@ -800,7 +825,12 @@ function attribuerUids(force) {
   SYNC_TABLES.forEach(table => {
     try {
       if (!syncCols(table).includes('uid')) return;
-      db.run(`UPDATE ${table} SET uid = lower(hex(randomblob(8))) WHERE uid IS NULL OR uid = ''`);
+      /* Ligne par ligne, avec un identifiant neuf à chaque fois. */
+      const aFaire = dbAll(`SELECT id FROM ${table} WHERE uid IS NULL OR uid = ''`) || [];
+      aFaire.forEach(r => {
+        try { db.run(`UPDATE ${table} SET uid = ? WHERE id = ?`, [nouvelUid(), r.id]); }
+        catch (e) { /* sans conséquence : on réessaiera */ }
+      });
     } catch (e) { /* une table sans uid n'empêche rien */ }
   });
 }
@@ -810,7 +840,11 @@ function garantirUid(table) {
   try {
     if (!SYNC_TABLES.includes(table)) return;
     ensureColumns(table, [['uid', 'TEXT']]);
-    db.run(`UPDATE ${table} SET uid = lower(hex(randomblob(8))) WHERE uid IS NULL OR uid = ''`);
+    const aFaire = dbAll(`SELECT id FROM ${table} WHERE uid IS NULL OR uid = ''`) || [];
+    aFaire.forEach(r => {
+      try { db.run(`UPDATE ${table} SET uid = ? WHERE id = ?`, [nouvelUid(), r.id]); }
+      catch (e) { /* sans conséquence */ }
+    });
   } catch (e) { /* sans conséquence */ }
 }
 
@@ -1042,6 +1076,17 @@ function sameRowContent(table, a, b) {
  */
 function applyRemoteRow(table, local, remote) {
   const cols = syncCols(table);
+  /* L'auteur est retranscrit avec l'identité stable reçue : sans cela, une
+     correction venue d'un autre appareil réécrivait le numéro d'auteur avec
+     celui de l'appareil d'origine, et le rapport changeait de main. */
+  if (remote && remote.user_uid) {
+    let idLocal = null;
+    try {
+      const u = dbAll('SELECT id FROM users WHERE uid = ?', [String(remote.user_uid)]) || [];
+      if (u.length) idLocal = u[0].id;
+    } catch (e) { idLocal = null; }
+    if (idLocal !== null) remote = Object.assign({}, remote, { user_id: idLocal, created_by: idLocal });
+  }
   const sets = [];
   const vals = [];
   comparableCols(table).forEach(k => {
@@ -1231,6 +1276,28 @@ async function mergeSyncPack(pack, opts = {}) {
     return userMap[remoteId] !== undefined ? userMap[remoteId] : remoteId;
   }
 
+  /* Identité stable d'un compte -> numéro LOCAL de ce compte.
+     C'est le seul moyen fiable de savoir de QUI parle un rapport : les
+     numéros, eux, changent d'un appareil à l'autre. */
+  function idLocalDepuisUid(uidCompte) {
+    if (!uidCompte) return null;
+    try {
+      const u = dbGet('SELECT id FROM users WHERE uid = ?', [String(uidCompte)]);
+      return u ? u.id : null;
+    } catch (e) { return null; }
+  }
+
+  /* Numéro d'auteur CORRECT pour une ligne reçue : on privilégie
+     l'identité stable ; à défaut seulement, on retombe sur l'ancien
+     rapprochement par numéro. */
+  function auteurLocal(row) {
+    if (!row) return null;
+    const parUid = idLocalDepuisUid(row.user_uid);
+    if (parUid !== null) return parUid;
+    const brut = row.user_id !== undefined ? row.user_id : row.created_by;
+    return localUserId(brut);
+  }
+
   /* Entièrement synchrone : dbRun/db.exec le sont. Ne jamais la rendre async,
      sinon elle renverrait une Promise à la place du nouvel identifiant. */
   function insertRow(table, row) {
@@ -1242,8 +1309,27 @@ async function mergeSyncPack(pack, opts = {}) {
       let v = syncDecodeBlob(row[k]);
       /* Une photo doit être un Uint8Array du contexte courant pour sql.js. */
       if (v !== null && v !== undefined && estBinaire(v)) v = versUint8(v);
-      if (k === 'user_id' || k === 'created_by') v = localUserId(v);
+      if (k === 'user_id' || k === 'created_by') {
+        /* On préfère l'identité stable du compte (`user_uid`) : elle seule
+           désigne la bonne personne sur cet appareil. */
+        const parUid = idLocalDepuisUid(row.user_uid);
+        v = parUid !== null ? parUid : localUserId(v);
+      }
+      if (k === 'user_uid') return;          /* colonne de transport seulement */
       if (k === 'report_id' && v != null) v = reportMap[v] !== undefined ? reportMap[v] : null;
+      /* ------------------------------------------------------------------
+         UNE IDENTITÉ NE SE PARTAGE PAS.
+         Insérer une ligne avec un `uid` déjà porté par une autre fait deux
+         lignes indiscernables : à la synchronisation suivante elles se
+         recopient l'une l'autre et le nombre de lignes explose (1 -> 3 -> 8
+         -> 21 -> 55 -> 144, constaté). On donne donc un identifiant neuf.
+         ------------------------------------------------------------------ */
+      if (k === 'uid' && v) {
+        try {
+          const pris = dbGet(`SELECT id FROM ${table} WHERE uid = ?`, [v]);
+          if (pris) v = nouvelUid();
+        } catch (e) { /* sans conséquence */ }
+      }
       pick[k] = v;
     });
     const names = Object.keys(pick);
@@ -1396,65 +1482,73 @@ async function mergeSyncPack(pack, opts = {}) {
       const memeLigne = candidates.length === 1 &&
         !sameRowContent(table, candidates[0], row) ? candidates[0] : null;
 
-      /* 0 bis. LE PIÈGE DES « DEUX SAISIES DU MÊME TYPE LE MÊME JOUR ».
+      /* 0 bis. QUAND DEUX LIGNES SE RESSEMBLENT-ELLES ?
          ------------------------------------------------------------------
-         Deux employés peuvent chacun faire un rapport du même type le même
-         jour. La clé naturelle ne suffit donc pas à dire « c'est le même ».
-         Trois cas à distinguer :
-           a) le même rapport, CORRIGÉ ailleurs   -> on met à jour l'existant ;
-           b) le MÊME auteur, autre date          -> nouveau rapport ;
-           c) un AUTRE auteur, même date          -> nouveau rapport.
-         Dans (b) et (c) on insère : sinon le rapport disparaissait.
-         On ne se fie plus à l'uid seul, car une ligne créée hors ligne sur
-         deux appareils ne le porte pas encore.
+         `findLocalCandidates` ne retient que les lignes qui peuvent être
+         « la même » : même identité stable, ou ligne ancienne sans identité.
+         Plusieurs candidats = plusieurs lignes réellement différentes.
+
+         IMPORTANT : une identité identique veut TOUJOURS dire « même ligne ».
+         Avant, on testait aussi l'auteur ; si le rapprochement des comptes
+         n'avait pas encore été fait sur cet appareil, le MÊME rapport
+         passait pour celui d'un autre employé et était dupliqué à CHAQUE
+         synchronisation (1 -> 3 -> 8 -> 21 -> 55 -> 144). C'est corrigé.
          ------------------------------------------------------------------ */
       if (table === 'reports' && candidates.length === 1) {
         const locale = candidates[0];
-        const memeAuteur = !auteurDifferent(locale, row, userMap);
-        const memeDate = String(locale.report_date || '') === String(row.report_date || '');
-        const memeType = String(locale.type || '') === String(row.type || '');
-        const memeShop = String(locale.shop || '') === String(row.shop || '');
         const uidIdentique = !!(locale.uid && row.uid && String(locale.uid) === String(row.uid));
         const memeContenu = sameRowContent(table, locale, row);
-        const dateLocale = locale.updated_at || '';
-        const dateDistante = row.updated_at || '';
 
-        if (memeAuteur && memeDate && memeType && memeShop && !uidIdentique && !memeContenu) {
-          /* Même personne, même jour, même type, même boutique, mais contenu
-             différents et pas d'identité commune : c'est une AUTRE saisie de
-             cette personne (elle peut en faire plusieurs). On insère. */
-          let nouveau = null;
-          try { nouveau = insertRow(table, row); }
-          catch (e) {
-            console.warn('Insertion ' + table + ' impossible :', e && e.message);
-            failed[table] = (failed[table] || 0) + 1;
+        if (!uidIdentique) {
+          /* Aucune identité commune : on ne peut dire « même rapport » que si
+             le contenu est identique ET qu'il s'agit visiblement de la même
+             saisie (même auteur, même jour, même boutique, même type). */
+          const memeAuteur = !auteurDifferent(locale, row, userMap);
+          const memeDate = String(locale.report_date || '') === String(row.report_date || '');
+          const memeType = String(locale.type || '') === String(row.type || '');
+          const memeShop = String(locale.shop || '') === String(row.shop || '');
+
+          if (!memeAuteur || !memeShop || !memeType) {
+            /* Autre auteur (ou autre boutique/type) : ligne distincte. */
+            let nouveau = null;
+            try { nouveau = insertRow(table, row); }
+            catch (e) {
+              console.warn('Insertion ' + table + ' impossible :', e && e.message);
+              failed[table] = (failed[table] || 0) + 1;
+              continue;
+            }
+            added[table] = (added[table] || 0) + 1;
+            noteReceived(key);
+            if (row.id != null) reportMap[row.id] = nouveau;
             continue;
           }
-          added[table] = (added[table] || 0) + 1;
-          noteReceived(key);
-          if (row.id != null) reportMap[row.id] = nouveau;
-          continue;
-        }
 
-        if (!memeAuteur || !memeShop || !memeType) {
-          /* Autre auteur (ou autre boutique/type) : ligne distincte. */
-          let nouveau = null;
-          try { nouveau = insertRow(table, row); }
-          catch (e) {
-            console.warn('Insertion ' + table + ' impossible :', e && e.message);
-            failed[table] = (failed[table] || 0) + 1;
+          if (!memeContenu && memeDate) {
+            /* Même personne, même jour, même type, même boutique, contenus
+               différents, aucune identité commune : c'est une AUTRE saisie de
+               cette personne (elle peut en faire plusieurs dans la journée).
+               On insère, sinon une saisie en effacerait une autre. */
+            let nouveau = null;
+            try { nouveau = insertRow(table, row); }
+            catch (e) {
+              console.warn('Insertion ' + table + ' impossible :', e && e.message);
+              failed[table] = (failed[table] || 0) + 1;
+              continue;
+            }
+            added[table] = (added[table] || 0) + 1;
+            noteReceived(key);
+            if (row.id != null) reportMap[row.id] = nouveau;
             continue;
           }
-          added[table] = (added[table] || 0) + 1;
-          noteReceived(key);
-          if (row.id != null) reportMap[row.id] = nouveau;
-          continue;
+          /* (même auteur, date différente) : c'est une correction de date.
+             On laisse le traitement normal appliquer la version récente. */
         }
-
-        if (memeAuteur && !memeDate && uidIdentique) {
-          /* Même rapport (même identité) dont la DATE a été corrigée : c'est
-             une modification, on la laisse au traitement normal plus bas. */
-        }
+      } else if (table === 'reports' && candidates.length > 1) {
+        /* Plusieurs lignes locales répondent à la clé naturelle : l'une
+           d'elles peut être exactement la même. On ne duplique que si aucune
+           ne correspond vraiment. */
+        const identique = candidates.some(c => sameRowContent(table, c, row));
+        if (identique) { duplicates++; noteReceived(key); continue; }
       }
 
       /* 1. Une ligne correspondante existe-t-elle ici, avec EXACTEMENT le
@@ -1662,8 +1756,32 @@ function buildFullPack() {
     tables: {},
     counts: {}
   };
+  /* ------------------------------------------------------------------
+     L'AUTEUR VOYAGE AVEC SON IDENTITÉ STABLE, PAS AVEC UN NUMÉRO.
+
+     `user_id` est un numéro propre à chaque appareil : le même rapport
+     pouvait donc désigner « jack » ici et « l'admin » là-bas — et un
+     rapport s'affichait au nom de la mauvaise personne, ou changeait
+     d'auteur d'un appareil à l'autre. On ajoute `user_uid`, l'identité
+     stable du compte (celle qui ne change jamais). Chaque appareil
+     retrouve ainsi SON numéro local à partir de cette identité.
+     ------------------------------------------------------------------ */
+  const uidDeCompte = {};
+  try {
+    (dbAll('SELECT id, uid FROM users') || []).forEach(u => { if (u.uid) uidDeCompte[String(u.id)] = u.uid; });
+  } catch (e) { /* sans conséquence */ }
+
   SYNC_TABLES.forEach(table => {
     const rows = syncRows(table);
+    if (table !== 'users') {
+      rows.forEach(r => {
+        const col = table === 'reports' ? 'user_id' : 'created_by';
+        const ref = r[col];
+        if (ref !== null && ref !== undefined && uidDeCompte[String(ref)]) {
+          r.user_uid = uidDeCompte[String(ref)];
+        }
+      });
+    }
     pack.tables[table] = rows;
     pack.counts[table] = rows.length;
   });

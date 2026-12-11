@@ -1572,7 +1572,30 @@
     return 'il y a ' + d + ' jour' + (d > 1 ? 's' : '');
   }
 
+  /* ------------------------------------------------------------------
+     MISE À JOUR DE LA CLOCHE APRÈS UNE SYNCHRONISATION.
+
+     Le compteur rouge n'était recalculé qu'après une action faite SUR CET
+     APPAREIL. Quand un rapport arrivait d'un autre téléphone, la page se
+     rafraîchissait mais le chiffre restait absent — on ne voyait pas qu'il
+     y avait du nouveau. Ce rafraîchissement est appelé à CHAQUE cycle de
+     synchronisation, qu'il y ait eu fusion ou non.
+     ------------------------------------------------------------------ */
+  function rafraichirCloche() {
+    if (!me) return;
+    const avant = unreadCount;
+    refreshNotifCount();
+    if (unreadCount !== avant) {
+      buildNav();                              /* la cloche + le chiffre */
+      if (document.querySelector('.page.active') &&
+          document.querySelector('.page.active').id === 'section-notifications') {
+        loadNotifications();
+      }
+    }
+  }
+
   function refreshSyncCard() {
+    try { rafraichirCloche(); } catch (e) { /* sans conséquence */ }
     if (!window.HalidCloud || !$('scDot')) return;
     const st = HalidCloud.status();
     const dot = $('scDot'), title = $('scTitle'), sub = $('scSub');
@@ -1600,14 +1623,19 @@
   /* cloud.js prévient ici quand une synchronisation se termine. */
   window.HalidCloud_onSync = function (result) {
     refreshSyncCard();
-    if (result && result.received > 0) {
+    if (!result) return;
+
+    if (result.received > 0) {
       // Une autre machine a déposé des données : on rafraîchit l'affichage.
       const page = document.querySelector('.page.active');
       const id = page ? page.id.replace('section-', '') : '';
       if (['dashboard', 'reports', 'finance', 'shortages', 'notifications', 'users'].includes(id)) {
         show(id);
       }
-      if (typeof result.received === 'number') {
+      /* Pas de message pour les cycles de fond : comme WhatsApp, la
+         synchronisation automatique ne dérange pas. On ne prévient que
+         lors d'une synchronisation demandée (ouverture, retour sur l'app). */
+      if (typeof result.received === 'number' && !result.silent) {
         toast(result.received + ' nouvelle(s) donnée(s) synchronisée(s).');
       }
     }
