@@ -1,5 +1,30 @@
 # Journal des modifications
 
+## Version 27 — 8 décembre 2026
+
+### Assistant : la réponse ne peut plus rester invisible
+
+Le défaut signalé — « le chatbot reçoit les messages mais ne répond à aucune » —
+venait de l'**affichage**, pas du calcul : la réponse était bien produite, mais
+elle s'affichait **derrière le clavier du téléphone**. On voyait sa question,
+puis plus rien. Quatre corrections :
+
+1. **Le panneau suit le clavier.** Il s'ajuste maintenant à la partie réellement
+   visible de l'écran, et la dernière réponse reste toujours à l'écran.
+2. **Trois points respirants** (« écrit… ») entre la question et la réponse :
+   on voit que l'assistant travaille au lieu de croire qu'il ne fait rien.
+3. **Bouton « Envoyer » visible** avec le mot écrit, plus grand (46 px), et la
+   touche Entrée du clavier est écoutée directement (certains téléphones ne
+   déclenchent pas l'envoi du formulaire).
+4. **Aucune panne silencieuse.** Si le calcul de la réponse échoue, un message
+   explicatif s'affiche quand même — jamais de conversation figée.
+
+Détails : champ de saisie à 16 px (empêche le zoom automatique du téléphone,
+qui décalait tout l'écran), un seul envoi même en cas de double appui,
+défilement répété (immédiat, puis après 80 et 300 ms) pour suivre l'ouverture
+du clavier, et numéro de version « v27 » affiché dans l'en-tête de l'assistant
+pour vérifier d'un coup d'œil que la nouvelle version est bien chargée.
+
 ## Version 26 — décembre 2026
 
 ### Audit complet : toutes les fonctionnalités vérifiées une par une
