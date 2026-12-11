@@ -1,5 +1,47 @@
 # Journal des modifications
 
+## Version 29 — 8 décembre 2026
+
+### 1. Le nom d'un collègue modifié s'affiche maintenant partout
+
+**La vraie cause du « ça ne s'affiche pas sur l'autre appareil »** : le
+surveillant qui redessine l'écran comparait seulement MA fiche (mon nom, mon
+rôle) et le NOMBRE de comptes. Renommer un collègue, changer ses droits ou le
+bloquer ne changeait donc rien à ses yeux : l'écran « Comptes » gardait
+l'ancien nom, alors que la base était à jour. Toutes les fiches entrent
+désormais dans la comparaison (nom, identifiant, rôle, état, droits).
+
+Autres corrections du même défaut :
+- une modification reçue est comptée comme du nouveau (elle ne l'était pas) ;
+- la synchronisation de fond passe de 500 ms à **400 ms** ;
+- le surveillant vérifie aussi l'écran au retour de l'application
+  (les téléphones endorment les minuteurs en arrière-plan).
+
+### 2. L'assistant ne peut plus rester muet
+
+**Cause trouvée** : la réponse était préparée dans un minuteur
+(`setTimeout`), et la correction orthographique pouvait lever une erreur
+avant tout garde-fou. Si le minuteur n'était pas honoré (onglet en
+arrière-plan, économie d'énergie, téléphone lent), **les trois points
+restaient à l'écran pour toujours** — exactement le symptôme signalé.
+
+- Le moteur **ne peut plus lever d'exception** : tout est enveloppé, et un
+  message de secours est toujours renvoyé.
+- **Plus aucun minuteur** : la réponse s'écrit immédiatement.
+- Chaque bouton est branché **séparément et protégé** : un échec sur l'un ne
+  paralyse plus les autres (c'était pourquoi ⓘ ne réagissait pas).
+- Le bouton d'envoi réagit aussi au **toucher** (pointerup), pas seulement au
+  clic.
+- Version **v30**, affichée dans l'en-tête.
+
+### 3. « Tester l'application » — un contrôle qui ne dépend de rien
+
+Nouveau bouton dans **Profil → Tester l'application**. Il affiche, dans une
+fenêtre de l'application, ce qui marche et ce qui ne marche pas : version
+installée, base de données, compte connecté, synchronisation, **assistant**,
+barre du bas, écrans présents, mémoire de l'appareil. Il fonctionne même si
+l'assistant est en panne — c'est un contrôle indépendant.
+
 ## Version 28 — 8 décembre 2026
 
 ### 1. Une modification s'affiche maintenant sur les autres appareils

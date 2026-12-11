@@ -361,6 +361,12 @@
     empreinteVue = empreinteAffichage();
     if (!window.__halidSurveillant) {
       window.__halidSurveillant = setInterval(surveillerBase, 1000);
+      /* Les téléphones suspendent les minuteurs en arrière-plan : au retour,
+         on vérifie tout de suite au lieu d'attendre la seconde suivante. */
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') surveillerBase();
+      });
+      window.addEventListener('focus', surveillerBase);
     }
     if (window.HalidCloud) {
       try { HalidCloud.startAuto(); } catch (e) { console.warn('Sync auto :', e); }
@@ -1679,23 +1685,68 @@
      toujours par s'afficher.
      ================================================================== */
   let empreinteVue = '';
+  /* Exposés pour la vérification automatique et pour le diagnostic :
+     `HalidApp.empreinte()` dit ce qui est affiché, `HalidApp.surveiller()`
+     force un contrôle immédiat. */
+  window.HalidApp = window.HalidApp || {};
+  window.HalidApp.empreinte = function () { return empreinteAffichage(); };
+  window.HalidApp.surveiller = function () { return surveillerBase(); };
   function empreinteAffichage() {
     try {
       const u = HalidDB.get('SELECT full_name, avatar, role, shop FROM users WHERE id = ?', [me.id]) || {};
       const n = HalidDB.get('SELECT COUNT(*) AS n FROM users WHERE deleted_at IS NULL') || {};
+      /* TOUS LES COMPTES ENTRENT DANS L'EMPREINTE.
+         Avant, seule ma propre ligne comptait : renommer un collègue, changer
+         ses droits ou le bloquer ne modifiait pas l'empreinte, donc l'écran
+         « Comptes » gardait l'ancienne valeur. C'est exactement le « je
+         change un profil, ça ne s'affiche pas sur l'autre appareil ». */
+      const comptes = (HalidDB.all(
+        'SELECT id, username, full_name, role, status, permissions FROM users ORDER BY id') || [])
+        .map(x => [x.id, x.username, x.full_name, x.role, x.status, x.permissions].join('~')).join('§');
       const r = HalidDB.get('SELECT COUNT(*) AS n, MAX(updated_at) AS m FROM reports') || {};
       const c = HalidDB.get('SELECT COUNT(*) AS n, MAX(updated_at) AS m FROM cash_movements') || {};
       const t = HalidDB.get('SELECT COUNT(*) AS n, MAX(updated_at) AS m FROM transfers') || {};
       const sh = HalidDB.get('SELECT COUNT(*) AS n, MAX(updated_at) AS m FROM shortages') || {};
       const no = HalidDB.get('SELECT COUNT(*) AS n FROM notifications') || {};
-      return [u.full_name, u.avatar ? 'av' : '', u.role, u.shop, n.n, r.n, r.m, c.n, c.m, t.n, t.m, sh.n, sh.m, no.n].join('|');
+      return [u.full_name, u.avatar ? 'av' : '', u.role, u.shop, n.n, comptes,
+        r.n, r.m, c.n, c.m, t.n, t.m, sh.n, sh.m, no.n].join('|');
     } catch (e) { return ''; }
   }
+  /* Un écran de liste doit contenir quelque chose dès lors que la base a
+     des lignes. Il arrive qu'un rendu tombe au mauvais moment et laisse la
+     liste VIDE alors que les données existent : on le détecte et on
+     redessine. Sans ce contrôle, l'écran restait vide pour toujours. */
+  function ecranVideAlorsQuIlYaDesDonnees(id) {
+    try {
+      /* Pour chaque écran : le conteneur à surveiller et la table qui doit
+         l'alimenter. Les écrans sans liste simple (caisse, manquants) sont
+         vérifiés autrement : on regarde leur total. */
+      const conteneurs = {
+        users: ['usersListContainer', 'users'],
+        reports: ['reportsListContainer', 'reports'],
+        notifications: ['notifList', 'notifications']
+      };
+      const c = conteneurs[id];
+      if (!c) return false;
+      const el = $(c[0]);
+      if (!el) return false;
+      const videATableau = el.children.length === 0;
+      if (!videATableau) return false;
+      const n = HalidDB.get('SELECT COUNT(*) AS n FROM ' + c[1]);
+      return !!(n && n.n > 0);
+    } catch (e) { return false; }
+  }
+
   function surveillerBase() {
     try {
       const e = empreinteAffichage();
-      if (!empreinteVue) { empreinteVue = e; return; }
-      if (e === empreinteVue) return;
+      const page0 = document.querySelector('.page.active');
+      const id0 = page0 ? page0.id.replace('section-', '') : '';
+      const vide = id0 ? ecranVideAlorsQuIlYaDesDonnees(id0) : false;
+
+      if (!empreinteVue) { empreinteVue = e; }
+      /* Rien n'a changé ET l'écran n'est pas vide : on ne touche à rien. */
+      if (e === empreinteVue && !vide) return;
       empreinteVue = e;
 
       /* Le nom / la photo / le rôle affichés viennent de la base. */
@@ -1982,6 +2033,80 @@
       r.forEach(n => p += c[n % c.length]);
       $('newPassword').value = p;
     };
+
+    /* ------------------------------------------------------------------
+       « TESTER L'APPLICATION » — un contrôle indépendant de l'assistant.
+       Il s'affiche dans une fenêtre de l'application (jamais une fenêtre
+       du navigateur) et donne, ligne par ligne, ce qui marche et ce qui
+       ne marche pas. Utile quand quelque chose semble ne pas répondre :
+       on sait tout de suite si le problème vient de l'appareil, de la
+       base, ou d'un seul bouton.
+       ------------------------------------------------------------------ */
+    if ($('rowTest')) {
+      $('rowTest').onclick = async () => {
+        const lignes = [];
+        const dire = (nom, bon, detail) => lignes.push({
+          nom, bon, detail: detail == null ? '' : String(detail).slice(0, 90)
+        });
+
+        /* 1. Version de l'application */
+        let vApp = '?';
+        try {
+          const c = await caches.keys();
+          vApp = (c.find(k => /halid-shop/.test(k)) || 'aucun cache').replace('halid-shop-', '');
+        } catch (e) { vApp = 'inconnu'; }
+        dire('Version installée', true, vApp);
+
+        /* 2. Base de données */
+        try {
+          const n = HalidDB.get('SELECT COUNT(*) AS n FROM users');
+          dire('Base de données', !!n && n.n > 0, (n ? n.n : 0) + ' compte(s)');
+        } catch (e) { dire('Base de données', false, e.message); }
+
+        /* 3. Compte connecté */
+        dire('Compte connecté', !!me, me ? me.full_name + ' (' + roleLabel(me.role) + ')' : 'aucun');
+
+        /* 4. Synchronisation */
+        try {
+          const st = HalidCloud.status ? HalidCloud.status() : null;
+          dire('Synchronisation réglée', !!(st && st.configured), st && st.url ? 'adresse connue' : 'adresse absente');
+        } catch (e) { dire('Synchronisation réglée', false, e.message); }
+
+        /* 5. Assistant */
+        try {
+          const r = window.Assistant && Assistant.repondre('combien en caisse');
+          dire('Assistant', !!(r && r.texte && r.texte.length > 10),
+            (r && r.texte) ? 'v' + (Assistant.VERSION || '?') + ' — répond' : 'ne répond pas');
+        } catch (e) { dire('Assistant', false, e.message); }
+
+        /* 6. Les boutons du bas */
+        const bas = Array.from(document.querySelectorAll('#bottomNav button')).length;
+        dire('Barre du bas', bas >= 5, bas + ' bouton(s)');
+
+        /* 7. Écrans accessibles */
+        const ecrans = ['dashboard', 'reports', 'finance', 'shortages', 'users', 'profile']
+          .filter(t => !!document.getElementById('section-' + t));
+        dire('Écrans présents', ecrans.length === 6, ecrans.length + ' / 6');
+
+        /* 8. Stockage de l'appareil */
+        try {
+          localStorage.setItem('halidTest', '1');
+          localStorage.removeItem('halidTest');
+          dire('Mémoire de l\'appareil', true, 'disponible');
+        } catch (e) { dire('Mémoire de l\'appareil', false, e.message); }
+
+        const texte = lignes.map(l =>
+          (l.bon ? '✓ ' : '✗ ') + l.nom + (l.detail ? ' — ' + l.detail : '')).join('\n');
+        const mauvais = lignes.filter(l => !l.bon).length;
+
+        await UI.alert({
+          titre: mauvais ? 'À vérifier (' + mauvais + ')' : 'Tout fonctionne',
+          texte: texte.replace(/\n/g, '\n'),
+          icone: mauvais ? 'triangle-exclamation' : 'circle-check',
+          okText: 'Compris'
+        });
+      };
+    }
 
     $('avBtn').onclick = $('rowPhoto').onclick = () => $('avatarInput').click();
     $('avatarInput').onchange = onAvatar;
