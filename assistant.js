@@ -269,14 +269,16 @@
       '<div class="ia-panneau" role="dialog" aria-label="Assistant Halid Shop">' +
       '  <div class="ia-tete">' +
       '    <div class="ia-avatar"><i class="fas fa-robot"></i></div>' +
-      '    <div class="ia-titre"><b>Assistant Halid Shop</b><small>Je connais vos données réelles</small></div>' +
+      '    <div class="ia-titre"><b>Assistant Halid Shop</b><small>Données réelles · v27</small></div>' +
       '    <button class="ia-x" data-ia="fermer" aria-label="Fermer"><i class="fas fa-xmark"></i></button>' +
       '  </div>' +
       '  <div class="ia-corps" id="iaCorps"></div>' +
       '  <div class="ia-suggestions" id="iaSug"></div>' +
       '  <form class="ia-pied" id="iaForm">' +
-      '    <input id="iaSaisie" placeholder="Posez votre question…" autocomplete="off">' +
-      '    <button type="submit" aria-label="Envoyer"><i class="fas fa-paper-plane"></i></button>' +
+      '    <input id="iaSaisie" placeholder="Posez votre question…" autocomplete="off"' +
+      '      enterkeyhint="send" inputmode="text">' +
+      '    <button type="button" id="iaEnvoyer" aria-label="Envoyer">' +
+      '      <i class="fas fa-paper-plane"></i><span class="ia-lib">Envoyer</span></button>' +
       '  </form>' +
       '</div>';
     document.body.appendChild(racine);
@@ -295,6 +297,16 @@
       });
     };
 
+    /* Toujours montrer le dernier message. Sur téléphone, le clavier peut
+       apparaître APRÈS l'ajout : on redéfile donc juste après, sans quoi la
+       réponse reste cachée derrière le clavier et l'on croit que
+       l'assistant n'a pas répondu. */
+    const defiler = () => {
+      try { corps.scrollTop = corps.scrollHeight; } catch (e) {}
+      setTimeout(() => { try { corps.scrollTop = corps.scrollHeight; } catch (e) {} }, 80);
+      setTimeout(() => { try { corps.scrollTop = corps.scrollHeight; } catch (e) {} }, 300);
+    };
+
     const bulle = (qui, texte) => {
       const d = document.createElement('div');
       d.className = 'ia-msg ' + qui;
@@ -305,29 +317,74 @@
         .replace(/\n/g, '<br>');
       d.innerHTML = sur;
       corps.appendChild(d);
-      corps.scrollTop = corps.scrollHeight;
+      defiler();
     };
 
     const demander = (texte) => {
       const t = String(texte || '').trim();
       if (!t) return;
       bulle('moi', t);
-      corps.scrollTop = corps.scrollHeight;
-      /* Petit délai : la réponse paraît réfléchie, et l'écran a le temps
-         d'afficher la question. */
+
+      /* --------------------------------------------------------------
+         « ÉCRIT… » — SANS CELA, ON CROIT QUE L'ASSISTANT EST MORT.
+         La réponse demande un petit moment. Rien ne bougeait à l'écran
+         entre la question et la réponse : sur un téléphone, cela se lit
+         comme « il ne répond pas ». Trois points animés montrent que le
+         travail est en cours.
+         -------------------------------------------------------------- */
+      const attente = document.createElement('div');
+      attente.className = 'ia-msg ia ia-attente';
+      attente.innerHTML = '<span></span><span></span><span></span>';
+      corps.appendChild(attente);
+      defiler();
+
       setTimeout(() => {
-        const r = repondre(t);
-        bulle('ia', r.texte);
-      }, 220);
+        /* AUCUNE PANNE NE DOIT RESTER SILENCIEUSE.
+           Avant : si le calcul de la réponse échouait (donnée illisible,
+           question inattendue), l'exception était perdue et AUCUNE bulle
+           n'apparaissait — la conversation semblait figée. On affiche
+           désormais toujours quelque chose. */
+        let txt = '';
+        try {
+          const r = repondre(t);
+          if (r && typeof r.texte === 'string') txt = r.texte;
+        } catch (e) {
+          console.error('[Assistant] réponse impossible :', e);
+          txt = '';
+        }
+        try { attente.remove(); } catch (e) {}
+
+        if (!txt.trim()) {
+          txt = 'Je n\'ai pas pu préparer la réponse.\n\n' +
+            'Réessayez en une phrase simple, par exemple :\n' +
+            '• « combien en caisse ? »\n• « unités vendues ce mois ? »\n• « combien de manquants ? »';
+        }
+        bulle('ia', txt);
+      }, 200);
+    };
+
+    /* Envoi unique, quelle que soit la manière d'appuyer :
+       bouton, touche Entrée du téléphone, ou clavier « Envoyer ». */
+    const envoyer = () => {
+      const champ = racine.querySelector('#iaSaisie');
+      const v = champ ? champ.value : '';
+      if (champ) champ.value = '';
+      demander(v);
     };
 
     racine.querySelector('#iaForm').onsubmit = (e) => {
       e.preventDefault();
-      const champ = racine.querySelector('#iaSaisie');
-      const v = champ.value;
-      champ.value = '';
-      demander(v);
+      envoyer();
     };
+    racine.querySelector('#iaEnvoyer').onclick = (e) => {
+      e.preventDefault();
+      envoyer();
+    };
+    /* Sur certains téléphones, la touche Entrée du clavier ne déclenche pas
+       l'envoi du formulaire : on l'écoute directement. */
+    racine.querySelector('#iaSaisie').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); envoyer(); }
+    });
     racine.querySelectorAll('[data-ia="fermer"]').forEach(x => { x.onclick = fermer; });
 
     /* Message d'accueil, une seule fois. */
@@ -339,9 +396,41 @@
     return racine;
   }
 
+  /* --------------------------------------------------------------
+     LE CLAVIER DU TÉLÉPHONE.
+
+     Le panneau est en position fixe sur toute la hauteur de l'écran. Quand
+     le clavier s'ouvre, il recouvre le bas : la dernière réponse se
+     retrouvait CACHÉE DERRIÈRE LE CLAVIER. On lisait donc sa propre
+     question, sans jamais voir la réponse.
+     On ajuste le panneau à la partie réellement visible de l'écran.
+     -------------------------------------------------------------- */
+  function ajusterEcran() {
+    if (!racine) return;
+    const vv = window.visualViewport;
+    if (!vv) { racine.style.top = ''; racine.style.height = ''; racine.style.bottom = ''; return; }
+    const hauteur = Math.round(vv.height);
+    const haut = Math.round(vv.offsetTop || 0);
+    racine.style.top = haut + 'px';
+    racine.style.height = hauteur + 'px';
+    racine.style.bottom = 'auto';
+    const corps = racine.querySelector('#iaCorps');
+    if (corps) { try { corps.scrollTop = corps.scrollHeight; } catch (e) {} }
+  }
+  function suivreClavier(actif) {
+    if (!window.visualViewport) return;
+    const methode = actif ? 'addEventListener' : 'removeEventListener';
+    try {
+      window.visualViewport[methode]('resize', ajusterEcran);
+      window.visualViewport[methode]('scroll', ajusterEcran);
+    } catch (e) {}
+  }
+
   function open() {
     construire();
     racine.classList.add('ouvert');
+    ajusterEcran();
+    suivreClavier(true);
     /* Le bouton retour du téléphone ferme l'assistant au lieu de quitter. */
     if (window.UI && UI.retour) UI.retour.pousser('assistant', fermer);
     setTimeout(() => {
@@ -351,12 +440,16 @@
   }
 
   function fermer(silencieux) {
-    if (racine) racine.classList.remove('ouvert');
+    suivreClavier(false);
+    if (racine) {
+      racine.classList.remove('ouvert');
+      racine.style.top = ''; racine.style.height = ''; racine.style.bottom = '';
+    }
     if (!silencieux && window.UI && UI.retour) UI.retour.retirer('assistant');
   }
   function montrer() { open(); }
 
-  window.Assistant = { open, fermer, montrer, repondre };
+  window.Assistant = { open, fermer, montrer, repondre, VERSION: '27' };
 
   /* ---------- Styles ---------- */
   const style = document.createElement('style');
@@ -389,11 +482,22 @@
     border-radius:20px;padding:7px 13px;font-size:.8rem;font-weight:600;white-space:nowrap}
   .ia-pied{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));
     background:#fff;border-top:1px solid #eef0f5;flex:none}
-  .ia-pied input{flex:1;border:1px solid #e2e6ef;border-radius:22px;padding:11px 16px;font-size:.94rem;
+  .ia-pied input{flex:1;min-width:0;border:1px solid #e2e6ef;border-radius:22px;padding:11px 16px;
+    font-size:16px; /* 16px : sans cela, le téléphone zoome à chaque appui */
     outline:0;font-family:inherit;background:#f7f8fc}
   .ia-pied input:focus{border-color:#ed1c24;background:#fff}
-  .ia-pied button{width:44px;height:44px;border-radius:50%;border:0;background:#ed1c24;color:#fff;
-    font-size:1rem;flex:none;display:grid;place-items:center}
+  .ia-pied button{height:46px;min-width:46px;padding:0 14px;border-radius:23px;border:0;background:#ed1c24;
+    color:#fff;font-size:1rem;font-weight:700;flex:none;display:flex;align-items:center;justify-content:center;gap:7px}
+  .ia-pied button:active{transform:scale(.97)}
+  .ia-pied button .ia-lib{font-size:.86rem}
+  @media(max-width:420px){.ia-pied button .ia-lib{display:none}}
+  /* Trois points qui respirent, le temps de préparer la réponse */
+  .ia-attente{display:flex;gap:5px;align-items:center;padding:15px 16px}
+  .ia-attente span{width:7px;height:7px;border-radius:50%;background:#b9c0cf;
+    animation:iaPoint 1s infinite ease-in-out}
+  .ia-attente span:nth-child(2){animation-delay:.15s}
+  .ia-attente span:nth-child(3){animation-delay:.3s}
+  @keyframes iaPoint{0%,80%,100%{opacity:.35;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
   `;
   document.head.appendChild(style);
 })();
