@@ -1013,7 +1013,20 @@
       if (result.ok) markJoined();
     }
 
-    if (!opts.silent) notifyUi(result);
+    /* ------------------------------------------------------------------
+       L'APPLICATION EST PRÉVENUE À CHAQUE CYCLE, MÊME SILENCIEUX.
+
+       Avant : `notifyUi` n'était appelé que pour les synchronisations
+       « visibles ». Or la synchronisation automatique est TOUJOURS
+       silencieuse : l'application n'apprenait donc jamais qu'un autre
+       appareil avait déposé un rapport. Résultat visible : le petit chiffre
+       de la cloche ne s'allumait pas, et l'écran gardait les anciens
+       chiffres jusqu'à ce qu'on change de page.
+       `result.silent` permet à l'interface de ne PAS afficher de message
+       pour ces cycles de fond (comme WhatsApp, qui ne dit rien).
+       ------------------------------------------------------------------ */
+    result.silent = !!opts.silent;
+    notifyUi(result);
     return result;
   }
 

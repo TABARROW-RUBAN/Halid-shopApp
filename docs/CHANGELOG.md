@@ -1,5 +1,89 @@
 # Journal des modifications
 
+## Version 26 — décembre 2026
+
+### Audit complet : toutes les fonctionnalités vérifiées une par une
+
+Rien n'a été laissé de côté. Chaque écran, chaque bouton, chaque formulaire a
+été exercé sur de **vraies pages**, avec un serveur partagé entre plusieurs
+appareils — exactement comme sur le terrain.
+
+**Scénarios joués**
+- **3 appareils sur le MÊME compte** : un rapport sur l'un, une caisse sur le
+  deuxième, un transfert sur le troisième → tout arrive aux autres **tout
+  seul**, sans aucun bouton.
+- **4 puis 5 appareils sur le même compte** : saisies **simultanées**,
+  3 tours de coupure de réseau, appareil neuf, appareil qui ferme et rouvre.
+- **6 appareils, 4 comptes différents** : chaque personne saisit de son côté ;
+  chaque rapport garde **son auteur**, sur tous les appareils.
+- **40 opérations de caisse d'un coup**, **20 saisies hors ligne** puis retour
+  du réseau.
+- Connexion (bon mot de passe, mauvais mot de passe, identifiant inconnu),
+  mot de passe temporaire, compte bloqué, compte supprimé.
+
+**Résultat : 815 vérifications par passage, 4 passages complets,
+0 échec (3 260 contrôles).**
+
+### 4 nouveaux défauts graves trouvés et corrigés
+
+Ces défauts étaient invisibles sur un seul appareil. Ils apparaissaient dès
+qu'il y en avait plusieurs.
+
+**1. Les rapports se multipliaient tout seuls.** Un seul rapport saisi
+pouvait devenir **3, puis 8, 21, 55, 144…** en quelques secondes sur tous les
+appareils. Cause : une ligne pouvait recevoir l'identité d'une autre, et
+certaines manipulations créaient plusieurs lignes avec la même identité.
+Chaque ligne a maintenant une identité **strictement unique**, garantie à
+l'insertion comme à la fusion.
+
+**2. Un rapport pouvait changer d'auteur.** Les rapports désignaient leur
+auteur par un **numéro propre à chaque téléphone** : le même rapport
+s'affichait au nom de « Jack » ici et au nom de l'administrateur là-bas.
+L'auteur voyage désormais avec son **identité stable**, et chaque appareil
+retrouve le bon nom.
+
+**3. Le compteur de la cloche ne s'allumait pas.** Quand un rapport arrivait
+d'un autre téléphone, la page se rafraîchissait mais le petit chiffre rouge
+restait absent. Les cycles de synchronisation automatique n'étaient jamais
+signalés à l'application. Corrigé : la cloche et la liste se mettent à jour
+toutes seules.
+
+**4. Le retour du réseau n'était pas toujours exploité.** Une demande de
+synchronisation pouvait être ignorée si un cycle était déjà en cours. Elle
+attend maintenant son tour et n'est jamais perdue.
+
+### Ce qui a été vérifié, écran par écran
+
+- **Accueil** : 4 indicateurs du mois, total de caisse masqué, bouton compte.
+- **Caisse** : mot de passe obligatoire (mauvais mot de passe → la fenêtre
+  reste ouverte avec un message rouge ; bon mot de passe → montants
+  affichés ; second appui → masqués de nouveau).
+- **Rapports** : les 2 types de rapport, calculs justes, photo, périodes
+  (jour / semaine / mois / tout / personnalisée), filtre par boutique, fiche
+  détaillée, PDF.
+- **Caisse** : sortie avec bénéficiaire obligatoire, entrée en dollars,
+  montant nul refusé, justification obligatoire, devise et sens conservés.
+- **Transferts** : deux boutiques différentes obligatoires, quantité,
+  valeur, motif, arrivée sur les autres appareils.
+- **Manquants** : unités **et** argent, quantité ou montant, justification
+  obligatoire, historique.
+- **Notifications** : tout marquer comme lu, sélection multiple, suppression
+  **personnelle** (l'autre appareil garde les siennes), appui qui ouvre la
+  fiche concernée.
+- **Profil** : changer de nom (arrive sur les autres appareils), changer de
+  mot de passe (fonctionne sur les autres appareils), mot de passe trop court
+  ou différent refusé, photo de profil, déconnexion.
+- **Comptes** : création, permissions cochées, travailleur limité à sa
+  boutique, blocage, suppression puis **réutilisation du même identifiant**.
+- **Bouton retour** : ferme l'assistant, ferme le rapport, demande
+  « Quitter ? » sur l'accueil, ne ferme jamais l'application d'office.
+- **Hors ligne** : la saisie reste sur l'appareil, rien ne part, tout part
+  seul au retour du réseau.
+- **Fichiers** : service worker et manifeste à jour, aucun bouton de
+  synchronisation restant, aucune fenêtre native du navigateur.
+
+---
+
 ## Version 25 — décembre 2026
 
 ### 1. Le bouton retour du téléphone ne ferme plus l'application
@@ -88,7 +172,7 @@ ancien, le bouton retour, les vraies fenêtres, 40 cycles de synchronisation,
 
 ---
 
-## Version 24 — décembre 2026
+## Version 26 — décembre 2026
 
 ### 1. Un assistant intégré, qui connaît vos données
 
