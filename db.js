@@ -1445,6 +1445,11 @@ async function mergeSyncPack(pack, opts = {}) {
         try {
           db.run(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`, vals);
           updatedUsers++;
+          /* On le compte AUSSI dans `updated` : c'est ce compteur qui
+             indique à l'application qu'il y a du nouveau à afficher. Sans
+             cela, un compte modifié sur un appareil restait invisible sur
+             les autres — la base était pourtant à jour. */
+          updated.users = (updated.users || 0) + 1;
         } catch (e) { console.warn('Mise à jour du compte impossible :', e); }
       }
     }

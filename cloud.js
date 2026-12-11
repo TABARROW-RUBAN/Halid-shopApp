@@ -809,7 +809,7 @@
    * publications n'a plus d'importance.
    */
   async function verifierEnLigne() {
-    const out = { recu: 0, renvoye: false, sent: 0, added: {} };
+    const out = { recu: 0, updated: 0, renvoye: false, sent: 0, added: {} };
     for (let essai = 0; essai < 3; essai++) {
       let enLigne = null;
       try {
@@ -827,15 +827,17 @@
         aFusionner = manquantsIci;
       } catch (e) { aFusionner = 0; }
 
-      if (aFusionner > 0) {
-        try {
-          const v = await pullMerge();
-          if (v.received > 0) {
-            out.recu += v.received;
-            Object.keys(v.added || {}).forEach(k => { out.added[k] = (out.added[k] || 0) + v.added[k]; });
-          }
-        } catch (e) { /* sans conséquence */ }
-      }
+      /* Les MODIFICATIONS comptent autant que les ajouts : elles doivent
+         remonter jusqu'à l'écran, sinon il continue d'afficher l'ancienne
+         valeur alors que la base est à jour. */
+      try {
+        const v = await pullMerge();
+        const nouveaux = (v.received || 0) + (v.updated || 0);
+        if (nouveaux > 0) {
+          out.recu += nouveaux;
+          Object.keys(v.added || {}).forEach(k => { out.added[k] = (out.added[k] || 0) + v.added[k]; });
+        }
+      } catch (e) { /* sans conséquence */ }
 
       /* 2. Ce qui existe ici mais pas en ligne : on réécrit. */
       let manquantsEnLigne = 0;
@@ -861,24 +863,39 @@
     const snap = await fetchSnapshot();
 
     if (!snap.ok) {
-      return { received: 0, duplicates: 0, added: {}, devices: [], deviceCount: 0, empty: true };
+      return { received: 0, updated: 0, duplicates: 0, added: {}, devices: [], deviceCount: 0, empty: true };
     }
 
     const pack = normalizePack(snap.pack);
     let received = 0, duplicates = 0;
     const added = {};
 
+    let modifs = 0;
     try {
       const r = await HalidDB.mergeSyncPack(pack, { silent: true });
       received = r.totalAdded;
       duplicates = r.duplicates;
       Object.keys(r.added).forEach(k => { added[k] = r.added[k]; });
+      /* ------------------------------------------------------------
+         UNE MODIFICATION EST UNE NOUVEAUTÉ, ELLE AUSSI.
+         Avant, seules les lignes AJOUTÉES étaient comptées. Modifier un
+         compte (nom, rôle, permissions, mot de passe) ne change aucune
+         ligne : `received` valait donc 0, l'application ne rafraîchissait
+         pas l'écran, et l'on croyait que « ça ne s'affiche pas sur
+         l'autre appareil » — alors que la donnée était bien arrivée.
+         ------------------------------------------------------------ */
+      modifs = (r.totalUpdated || 0) + (r.updatedUsers || 0);
+      received += modifs;
     } catch (e) {
       console.warn('Fusion de la base en ligne impossible :', e);
     }
 
+    /* On signale AUSSI la modification des comptes pour que l'écran
+       « Comptes » se redessine, même quand aucune ligne n'est ajoutée. */
+    if (modifs > 0) added.users = Math.max(added.users || 0, modifs);
+
     return {
-      received, duplicates, added,
+      received, duplicates, added, updated: modifs,
       devices: snap.device ? [snap.device] : [],
       deviceCount: snap.device ? 1 : 0,
       from: snap.device,
