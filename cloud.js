@@ -41,6 +41,17 @@
   const AUTO_REFRESH_MS = 500;
 
   let running = false;
+  /* Y a-t-il des écritures locales pas encore parties au serveur ?
+     C'est le « compteur de messages non envoyés » : tant qu'il est vrai,
+     l'application réessaie toute seule dès que le réseau revient. */
+  let aPublier = false;
+  let dernierEchecReseau = 0;
+  /* Combien de lignes la dernière fusion a-t-elle rapportées ? S'il y en a,
+     il faut republier : c'est ainsi que le serveur rattrape son retard. */
+  let derniereFusionRecue = 0;
+  /* Vrai pendant une synchronisation COMPLÈTE (syncNow) : elle doit toujours
+     pouvoir écrire, même si le contenu semble identique. */
+  let optsForce = false;
   let lastPush = 0;
   let lastPublish = 0;
   let lastFingerprint = '';
@@ -366,18 +377,41 @@
   async function publishSnapshot(force) {
     if (!navigator.onLine) return { skipped: true, reason: 'hors-ligne' };
 
+    /* Une synchronisation complète force toujours l'envoi : c'est ce qui
+       répare un serveur resté en retard après une coupure de réseau. */
+    if (optsForce) force = true;
+
     /* On construit le paquet AVANT de décider : la décision dépend du contenu,
        pas d'un chronomètre. */
     const pack = HalidDB.buildFullPack();
     const empreinte = HALID_FINGERPRINT(pack);
     const contenuChange = empreinte !== lastFingerprint;
 
+    /* ------------------------------------------------------------
+       BUG CORRIGÉ (données qui « disparaissent » entre appareils).
+
+       L'empreinte ignore `updated_at` pour ne pas republier en boucle.
+       Conséquence : après une fusion, si les autres colonnes n'avaient pas
+       bougé, l'appareil croyait « rien n'a changé » et n'envoyait RIEN.
+       Le serveur restait donc sur une version ancienne — et un autre
+       appareil, en publiant la sienne, écrasait les lignes intermédiaires.
+       Exactement ce qui a été constaté : 8 saisies hors ligne, une seule
+       arrivée en ligne.
+
+       Deux corrections :
+       1. si une fusion a rapporté quelque chose, on publie TOUJOURS
+          (il y a du neuf à partager) ;
+       2. si l'appareil sait qu'il reste des écritures à envoyer, on publie
+          aussi, sans se fier à l'empreinte.
+       ------------------------------------------------------------ */
+    const doitPublier = force || contenuChange || aPublier || derniereFusionRecue > 0;
+
     /* Un contenu différent doit partir tout de suite, même si la dernière
        publication date de quelques centaines de millisecondes : sinon une
        modification faite juste après une publication attendrait le cycle
        suivant (le bug « je modifie, rien ne change ailleurs »). */
     const now = Date.now();
-    if (!force && !contenuChange && now - lastPublish < MIN_PUSH_INTERVAL_MS) {
+    if (!doitPublier && now - lastPublish < MIN_PUSH_INTERVAL_MS) {
       return { skipped: true, reason: 'trop-recent' };
     }
 
@@ -391,7 +425,7 @@
        Seul l'AJOUT d'un compte passait — exactement ce qui était constaté.
 
        L'empreinte porte désormais sur le CONTENU COMPLET de la base. */
-    if (!force && !contenuChange) {
+    if (!doitPublier) {
       return { skipped: true, reason: 'inchange' };
     }
 
@@ -440,6 +474,10 @@
     await httpJson('PUT', pathFor('snapshot'), payload);
     lastPublish = now;
     lastFingerprint = fingerprint;
+    /* Ce qui restait à envoyer est parti, et la fusion est désormais en
+       ligne : on remet les compteurs à zéro. */
+    derniereFusionRecue = 0;
+    aPublier = false;
     return { published: Object.values(pack.counts).reduce((a, b) => a + b, 0), counts: pack.counts };
   }
 
@@ -755,6 +793,69 @@
     return manquants;
   }
 
+  /**
+   * CONTRÔLE APRÈS ENVOI — le cœur de la fiabilité entre appareils.
+   *
+   * Publier réécrit TOUT le nœud en ligne. Si deux appareils publient à
+   * quelques centaines de millisecondes d'intervalle, le second EFFACE la
+   * ligne du premier : la dernière publication gagne. C'est ce qui faisait
+   * perdre des saisies (« 8 rapports faits, 1 seul en ligne »).
+   *
+   * Cette fonction relit le serveur et compare avec le contenu local :
+   *   1. quelque chose en ligne manque ici  -> on fusionne ;
+   *   2. quelque chose ici manque en ligne  -> on republie ;
+   * et on recommence tant que ce n'est pas stable (3 essais au plus).
+   * Comme la fusion n'efface jamais rien, le contenu converge : l'ordre des
+   * publications n'a plus d'importance.
+   */
+  async function verifierEnLigne() {
+    const out = { recu: 0, renvoye: false, sent: 0, added: {} };
+    for (let essai = 0; essai < 3; essai++) {
+      let enLigne = null;
+      try {
+        const snap = await fetchSnapshot();
+        if (!snap.ok) break;
+        enLigne = (snap.pack && snap.pack.tables) || snap.pack || {};
+      } catch (e) { break; }
+
+      /* 1. Ce qui existe en ligne mais pas ici : on le récupère d'abord. */
+      let aFusionner = 0;
+      try {
+        const manquantsIci = HalidDB.compterManquantsDistant
+          ? HalidDB.compterManquantsDistant(enLigne)
+          : 0;
+        aFusionner = manquantsIci;
+      } catch (e) { aFusionner = 0; }
+
+      if (aFusionner > 0) {
+        try {
+          const v = await pullMerge();
+          if (v.received > 0) {
+            out.recu += v.received;
+            Object.keys(v.added || {}).forEach(k => { out.added[k] = (out.added[k] || 0) + v.added[k]; });
+          }
+        } catch (e) { /* sans conséquence */ }
+      }
+
+      /* 2. Ce qui existe ici mais pas en ligne : on réécrit. */
+      let manquantsEnLigne = 0;
+      try { manquantsEnLigne = compterManquantsEnLigne(enLigne); } catch (e) { manquantsEnLigne = 0; }
+
+      if (manquantsEnLigne > 0) {
+        try {
+          const r = await pushMine(true);
+          if (r.sent) { out.renvoye = true; out.sent = r.sent; }
+        } catch (e) { break; }
+        await new Promise(r => setTimeout(r, 100 + essai * 150));
+        continue;                 /* on revérifie après avoir réécrit */
+      }
+
+      /* Rien ne manque de part et d'autre : le serveur est à jour. */
+      if (!aFusionner) break;
+    }
+    return out;
+  }
+
   async function pullMerge() {
     const me = deviceId();
     const snap = await fetchSnapshot();
@@ -791,7 +892,9 @@
    * trop grand. On republie la base entière, qui est petite.
    */
   async function pushMine(force) {
-    const res = await publishSnapshot(force);
+    /* Une synchronisation complète force l'envoi : sans cela, un appareil
+       dont la base semble inchangée ne répare jamais un serveur en retard. */
+    const res = await publishSnapshot(force || optsForce);
     return res.skipped ? { skipped: true, reason: res.reason } : { sent: res.published, counts: res.counts };
   }
 
@@ -800,20 +903,23 @@
    * @param {Object} [opts] {force:true, silent:true}
    */
   async function syncNow(opts = {}) {
-    /* Un appel manuel (bouton « Synchroniser maintenant ») ne doit jamais
-       être refusé sous prétexte qu'une synchronisation automatique tourne.
-       Il attend son tour brièvement, puis s'exécute. */
-    if (running && !opts.force) return { skipped: true, reason: 'deja-en-cours' };
-    if (running && opts.force) {
-      const started = Date.now();
-      while (running && Date.now() - started < 8000) {
-        await new Promise(r => setTimeout(r, 120));
+    /* UN APPEL N'EST JAMAIS JETÉ.
+       Avant : si une synchronisation tournait déjà, la nouvelle demande était
+       simplement abandonnée. Une saisie faite juste à ce moment-là attendait
+       donc le cycle suivant — d'où l'impression que « ça ne part pas ».
+       Désormais on attend son tour (file d'attente), puis on s'exécute.
+       Comme WhatsApp : le message n'est jamais perdu. */
+    if (running) {
+      const limite = Date.now() + (opts.force ? 8000 : 6000);
+      while (running && Date.now() < limite) {
+        await new Promise(r => setTimeout(r, 100));
       }
       if (running) return { skipped: true, reason: 'deja-en-cours' };
     }
     if (!isConfigured()) return { skipped: true, reason: 'non-configure' };
 
     running = true;
+    optsForce = true;
     const result = {
       ok: false, received: 0, sent: 0, added: {}, duplicates: 0,
       devices: [], error: null, at: new Date().toISOString()
@@ -830,6 +936,7 @@
          de modification (updated_at) et garde toujours la version la plus
          récente, locale ou distante. */
       const pulled = await pullMerge();
+      derniereFusionRecue = pulled.received || 0;
       result.received = pulled.received;
       result.duplicates = pulled.duplicates;
       result.added = pulled.added;
@@ -859,43 +966,29 @@
          jamais rien), le contenu finit par être identique partout et l'ordre
          des publications n'a plus aucune importance.
          ------------------------------------------------------------ */
-      if (result.published) {
-        for (let essai = 0; essai < 3; essai++) {
-          let manquantsEnLigne = 0;
-          try {
-            const snap = await fetchSnapshot();
-            if (!snap.ok) break;
-            /* `snap.pack` a la forme { format, version, tables:{...} } :
-               les tables sont dans `.tables`. */
-            manquantsEnLigne = compterManquantsEnLigne((snap.pack && snap.pack.tables) || snap.pack);
-          } catch (e) { break; }
-
-          if (!manquantsEnLigne) break;
-
-          /* On refusionne (pour récupérer ce que l'autre vient d'écrire) puis
-             on réécrit notre version complète. */
-          try {
-            const verif = await pullMerge();
-            if (verif.received > 0) {
-              result.received = (result.received || 0) + verif.received;
-              Object.keys(verif.added || {}).forEach(k => {
-                result.added[k] = (result.added[k] || 0) + verif.added[k];
-              });
-            }
-          } catch (e) { /* sans conséquence : on réécrit quand même */ }
-
-          try {
-            const repush = await pushMine(true);
-            if (repush.sent) result.sent = repush.sent;
-          } catch (e) { break; }
-
-          await new Promise(r => setTimeout(r, 120 + essai * 180));
+      /* Contrôle après envoi : voir le détail dans `verifierEnLigne`.
+         Il tourne TOUJOURS, même si l'envoi a été jugé « inutile » — car un
+         autre appareil a peut-être écrasé nos lignes juste avant. */
+      {
+        const verif = await verifierEnLigne();
+        if (verif.recu > 0) {
+          result.received = (result.received || 0) + verif.recu;
+          Object.keys(verif.added || {}).forEach(k => {
+            result.added[k] = (result.added[k] || 0) + verif.added[k];
+          });
         }
+        if (verif.renvoye) result.sent = verif.sent || result.sent;
       }
 
       result.ok = true;
+      /* Tout est parti : plus rien en attente. */
+      aPublier = false;
     } catch (e) {
       console.error('Synchronisation :', e);
+      /* Échec réseau : les données restent sur l'appareil et repartiront
+         d'elles-mêmes au prochain essai. On le note pour réessayer vite. */
+      const estReseau = /NETWORK|BASE_INTROUVABLE/.test(String(e && e.message || ''));
+      if (estReseau) { aPublier = true; dernierEchecReseau = Date.now(); }
 
       /* Si l'échec vient d'une adresse introuvable, on essaie
          automatiquement les autres adresses connues : une correction se
@@ -914,6 +1007,7 @@
       result.error = explain(e);
     } finally {
       running = false;
+      optsForce = false;
       lastResult = result;
       cfg('last_at', result.at);
       if (result.ok) markJoined();
@@ -1067,6 +1161,25 @@
       if (navigator.onLine) syncNow({ silent: true });
     }, AUTO_REFRESH_MS);
 
+    /* ------------------------------------------------------------
+       SURVEILLANCE DU RÉSEAU (comme WhatsApp).
+
+       `navigator.onLine` n'est pas fiable : il peut rester sur « en
+       ligne » alors que le Wi-Fi ne mène nulle part (portail captif,
+       forfait épuisé, réseau qui rame). On ne se contente donc pas de
+       l'écouter : toutes les 3 secondes, si quelque chose attend encore
+       d'être envoyé, on RETENTE une vraie synchronisation. Dès que le
+       réseau revient — même sans événement du navigateur — tout part
+       tout seul, sans aucun bouton à presser.
+       ------------------------------------------------------------ */
+    setInterval(() => {
+      if (!aPublier) return;
+      if (!navigator.onLine) return;
+      /* On ne réessaie pas toutes les 3 s en cas d'échec : on espace. */
+      if (Date.now() - dernierEchecReseau < 2500) return;
+      syncNow({ silent: true });
+    }, 3000);
+
     /* Les navigateurs mobiles suspendent les minuteurs quand l'application
        passe en arrière-plan. On resynchronise donc dès qu'elle revient. */
     document.addEventListener('visibilitychange', () => {
@@ -1086,6 +1199,8 @@
     status, lastSyncAt,
     /* actions */
     syncNow, pullMerge, pushMine, startAuto, scheduleSync,
+    enAttente: () => aPublier,
+    marquerAEnvoyer: () => { aPublier = true; },
     publishSnapshot, fetchSnapshot, bootstrapIfEmpty, diagnose,
     parseFirebaseUrl, probeUrl, candidatesFor, findBase, wipeRemote,
     deviceId, explain, normalizePack, packFromNode, rowsFrom

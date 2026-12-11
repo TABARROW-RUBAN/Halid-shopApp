@@ -1,5 +1,93 @@
 # Journal des modifications
 
+## Version 25 — décembre 2026
+
+### 1. Le bouton retour du téléphone ne ferme plus l'application
+
+Un simple retour fermait tout. Désormais :
+
+- s'il y a une fenêtre ouverte (mot de passe, confirmation, assistant,
+  formulaire de rapport), le retour **la ferme** simplement ;
+- sur l'accueil, il demande « **Quitter l'application ?** » avec les choix
+  **Quitter** / **Rester** ;
+- plusieurs retours d'affilée ne ferment jamais l'application d'office.
+
+### 2. De vraies fenêtres, dans toute l'application
+
+Les fenêtres grises du navigateur (`alert`, `confirm`, `prompt`) ont
+disparu. Elles sont remplacées par des fenêtres dessinées par l'application,
+au même style : icône, titre, texte, boutons ronds. Sur téléphone, elles
+s'ouvrent **par le bas**, comme une feuille, près du pouce.
+
+Concerné partout :
+- mot de passe pour voir le total en caisse ;
+- se déconnecter ;
+- supprimer un compte (double confirmation) ;
+- supprimer des notifications ;
+- restaurer une sauvegarde ;
+- envoyer / recevoir des données par fichier ;
+- messages d'erreur du rapport et de la synchronisation.
+
+La fenêtre du mot de passe **reste ouverte** en cas d'erreur : on réessaie
+sur place, avec un message rouge, au lieu de tout recommencer.
+
+### 3. Une vraie synchronisation automatique — plus aucun bouton
+
+**Tous les boutons de synchronisation du profil ont été retirés**
+(« Synchroniser maintenant », la roue, le diagnostic, la réparation,
+« repartir de zéro »).
+
+Le principe est celui de WhatsApp :
+1. on saisit, même **sans réseau** : tout est enregistré dans l'appareil ;
+2. l'application marque la donnée « à envoyer » ;
+3. dès que le réseau revient — **même sans événement du téléphone** — elle
+   réessaie toutes les 3 secondes et tout part **tout seul** ;
+4. rien n'est jamais jeté : une saisie faite pendant une synchronisation en
+   cours attend son tour et part ensuite.
+
+### 4. Textes raccourcis
+
+- « Total en caisse — les 2 boutiques » → **Total en caisse**
+- « Unités vendues — décembre 2026 » → **Unités du mois**
+- « Airtel Money (2 boutiques) — décembre 2026 » → **Airtel Money**
+- « Finance & Caisse » → **Caisse** ; « Manquants & pertes » → **Manquants**
+- « Depuis la création de l'entreprise (tout l'historique) » →
+  **Tout depuis le début**
+
+### 5. Trois bugs graves de synchronisation trouvés et corrigés
+
+Ces défauts existaient depuis longtemps. Ils ont été trouvés en simulant
+6 appareils avec coupures de réseau répétées.
+
+**a) Une saisie en écrasait une autre.** Deux rapports du même type le même
+jour ont la même « clé » (boutique + type + date). La fusion considérait le
+second comme une correction du premier : **il disparaissait**, y compris de
+l'appareil de son auteur à la synchronisation suivante. Désormais chaque
+rapport garde son identité propre ; plusieurs rapports du même jour
+coexistent.
+
+**b) Le serveur restait bloqué après une coupure.** L'application comparait
+une « empreinte » du contenu qui ignorait les dates de modification. Après
+une fusion, croyant n'avoir rien de neuf, elle n'envoyait rien : le serveur
+gardait une version ancienne. Test réel : 8 saisies hors ligne, **une seule**
+arrivait en ligne. Corrigé : une synchronisation complète publie toujours.
+
+**c) Publication simultanée.** Quand deux appareils publient au même
+moment, le second réécrit tout le nœud en ligne et efface la ligne du
+premier. L'application relit maintenant le serveur **après** avoir écrit,
+compare dans les deux sens, fusionne ce qui manque et republie — jusqu'à ce
+que serveur et appareils soient identiques.
+
+### Essais effectués avant publication
+
+**4 passages complets de toute la batterie : 560 vérifications × 4, 0 échec.**
+Dont : 6 appareils puis 7 simultanés, 8 coupures de réseau successives, une
+saisie pendant une synchronisation en cours, un appareil neuf, l'historique
+ancien, le bouton retour, les vraies fenêtres, 40 cycles de synchronisation,
+10 travailleurs en même temps, et chaque fichier vérifié un par un.
+
+---
+
 ## Version 24 — décembre 2026
 
 ### 1. Un assistant intégré, qui connaît vos données

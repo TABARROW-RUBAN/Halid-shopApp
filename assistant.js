@@ -342,13 +342,18 @@
   function open() {
     construire();
     racine.classList.add('ouvert');
+    /* Le bouton retour du téléphone ferme l'assistant au lieu de quitter. */
+    if (window.UI && UI.retour) UI.retour.pousser('assistant', fermer);
     setTimeout(() => {
       const c = racine.querySelector('#iaSaisie');
       if (c && window.innerWidth > 700) c.focus();
     }, 260);
   }
 
-  function fermer() { if (racine) racine.classList.remove('ouvert'); }
+  function fermer(silencieux) {
+    if (racine) racine.classList.remove('ouvert');
+    if (!silencieux && window.UI && UI.retour) UI.retour.retirer('assistant');
+  }
   function montrer() { open(); }
 
   window.Assistant = { open, fermer, montrer, repondre };

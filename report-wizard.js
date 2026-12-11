@@ -201,11 +201,17 @@
     root.innerHTML = `<div class="rw-head"><div class="rw-top"><span><i class="fas fa-file-pen me-2"></i>Nouveau rapport</span><button class="rw-x" data-a="close" aria-label="Fermer"><i class="fas fa-xmark"></i></button></div>
       <div id="rwSteps"></div></div><div class="rw-body" id="rwBody"></div><div class="rw-foot" id="rwFoot"></div>`;
     document.body.appendChild(root);
+    /* Le bouton retour du téléphone ferme l'assistant de rapport. */
+    if (window.UI && UI.retour) UI.retour.pousser('rapport', close);
     root.addEventListener('click', onClick); root.addEventListener('input', onInput); root.addEventListener('keydown', onKey);
     root.addEventListener('change', onFile);
     render();
   }
-  function close(silent) { if (root) { root.remove(); root = null; } if (!silent && S && S.saved && S.onSaved) S.onSaved(); }
+  function close(silent) {
+    if (root) { root.remove(); root = null; }
+    if (!silent && window.UI && UI.retour) UI.retour.retirer('rapport');
+    if (!silent && S && S.saved && S.onSaved) S.onSaved();
+  }
 
   /* ---------- Rendu ---------- */
   function render() {
@@ -293,8 +299,11 @@
   function onFile(e) {
     if (e.target.id !== 'rwCam' && e.target.id !== 'rwGal') return;
     const f = e.target.files[0]; if (!f) return;
-    if (!f.type.startsWith('image/')) return alert('Choisissez une image.');
-    compress(f).then(p => { S.photo = p; render(); }).catch(() => alert("Image illisible."));
+    if (!f.type.startsWith('image/')) {
+      return UI.alert({ titre: 'Fichier non reconnu', texte: 'Choisissez une image (photo de téléphone).', icone: 'image', ton: 'attention' });
+    }
+    compress(f).then(p => { S.photo = p; render(); })
+      .catch(() => UI.alert({ titre: 'Image illisible', texte: 'Cette photo n’a pas pu être lue. Essayez-en une autre.', icone: 'image', ton: 'attention' }));
   }
   function compress(file) {
     return new Promise((ok, ko) => {
@@ -370,7 +379,7 @@
       $('rwFoot').innerHTML = '<button class="rw-btn gho" data-a="again"><i class="fas fa-plus"></i>Autre rapport</button><button class="rw-btn pri" data-a="done">Terminer</button>';
     } catch (err) {
       console.error(err); S.saving = false; btn.disabled = false; btn.innerHTML = '<i class="fas fa-circle-check"></i>Valider le rapport';
-      alert('Enregistrement impossible : ' + (err.message || err));
+      UI.alert({ titre: 'Enregistrement impossible', texte: (err.message || String(err)), icone: 'triangle-exclamation', ton: 'attention' });
     }
   }
 
