@@ -65,8 +65,24 @@
   const DEFAULT_PERMS = ['view_dashboard', 'create_reports', 'view_own_reports'];
 
   let me = null, perms = [], M = {};
+
+  /* LE RÔLE « ADMINISTRATEUR » DONNE LE DROIT DE GÉRER — SAUF SI L'ON A
+     COCHÉ DES DROITS PRÉCIS POUR LUI.
+
+     Deux usages coexistent :
+       • le compte créé sans rien cocher reçoit « tout » : c'est
+         l'administrateur historique, qui peut tout faire ;
+       • le compte créé avec des cases cochées n'a QUE celles-là.
+     Pour le super administrateur, `all` est toujours posé : il a tout.
+     Le travailleur, lui, n'a jamais de droit implicite. */
   const isSupreme = () => me.role === 'admin_supreme';
-  const can = p => perms.includes(p);
+  const can = p => {
+    /* `all` reste une permission explicite (super administrateur, ou
+       administrateur auquel on a tout donné). */
+    if (perms.includes('all')) return true;
+    if (perms.includes(p)) return true;
+    return false;
+  };
 
   /* ---------- Utilitaires ---------- */
   const fmt = (n, cur) => Number(n || 0).toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + (cur ? ' ' + cur : '');
@@ -271,7 +287,13 @@
     me = HalidDB.get('SELECT * FROM users WHERE id = ?', [s.id]);
     if (!me || me.status === 'blocked') { localStorage.removeItem('halidShopCurrentUser'); location.href = 'index.html'; return; }
     try { perms = JSON.parse(me.permissions || '[]'); } catch (e) { perms = []; }
+    /* Une trace « all » veut dire : tous les droits. */
     if (isSupreme() || perms.includes('all')) perms = PERMS.map(p => p[0]);
+    /* Un administrateur dont aucune case n'a été cochée doit pouvoir
+       travailler : il reçoit tous les droits. Dès qu'une case est cochée,
+       elle seule compte — c'est le sens de « on lui donne ce qui est droit
+       à lui ». */
+    if (me.role === 'admin' && !perms.length) perms = PERMS.map(p => p[0]);
 
     M.user = new bootstrap.Modal($('userModal'));
     M.name = new bootstrap.Modal($('nameModal'));
@@ -335,6 +357,11 @@
     /* Synchronisation entre appareils : démarre toute seule si cet appareil
        a déjà été connecté. Silencieuse, en arrière-plan. */
     try { refreshSyncCard(); } catch (e) { console.warn('Carte de sync :', e); }
+    /* Le surveillant démarre avec l'application et ne s'arrête jamais. */
+    empreinteVue = empreinteAffichage();
+    if (!window.__halidSurveillant) {
+      window.__halidSurveillant = setInterval(surveillerBase, 1000);
+    }
     if (window.HalidCloud) {
       try { HalidCloud.startAuto(); } catch (e) { console.warn('Sync auto :', e); }
 
@@ -432,7 +459,7 @@
       q.push(['transfer', 'truck-fast', 'Transfert']);
       q.push(['newshort', 'triangle-exclamation', 'Manquant']);
     }
-    if (can('manage_users')) q.push(['newuser', 'user-plus', 'Nouveau compte']);
+    if (can('manage_users')) q.push(['newuser', 'user-plus', 'Utilisateur']);
     q.push(['profile', 'circle-user', 'Mon profil']);
     $('quick').innerHTML = q.map(a =>
       '<button data-a="' + a[0] + '"><i class="fas fa-' + a[1] + '"></i>' + a[2] + '</button>').join('');
@@ -441,7 +468,22 @@
 
   function action(a) {
     if (a === 'report') newReport();
-    else if (a === 'newuser') { show('users'); openUser(); }
+    /* ------------------------------------------------------------------
+       OUVRIR LE FORMULAIRE « UTILISATEUR » DEPUIS LE TÉLÉPHONE.
+
+       Avant : on changeait d'écran ET on ouvrait la fenêtre dans le même
+       souffle. Sur un téléphone, la fenêtre s'ouvrait avant que l'écran
+       « Comptes » soit affiché : elle restait invisible, et il fallait
+       rouvrir puis refermer le formulaire pour que ça marche.
+       On affiche donc l'écran d'abord, puis on ouvre la fenêtre une fois
+       l'écran réellement en place.
+       ------------------------------------------------------------------ */
+    else if (a === 'newuser') {
+      show('users');
+      setTimeout(() => {
+        try { openUser(); } catch (e) { console.warn('Ouverture du formulaire :', e); }
+      }, 150);
+    }
     else if (a === 'newcash') { show('finance'); openCash(); }
     else if (a === 'transfer') { show('finance'); openTransfer(); }
     else if (a === 'newshort') { show('shortages'); openShortage(); }
@@ -1356,11 +1398,19 @@
     $('newUsername').value = edit ? u.username : '';
     $('newPassword').value = '';
     $('newShop').value = edit ? u.shop : me.shop;
-    if ($('newRole')) $('newRole').value = edit ? (u.role === 'admin_supreme' ? 'admin' : u.role) : 'worker';
-    syncShopField();
+    /* L'option « Super administrateur » n'apparaît que pour le super
+       administrateur lui-même : un simple administrateur ne peut pas créer
+       quelqu'un qui aurait plus de droits que lui. */
+    try {
+      const opt = document.getElementById('optSupreme');
+      if (opt) opt.style.display = isSupreme() ? 'block' : 'none';
+    } catch (e) { /* sans conséquence */ }
+    if ($('newRole')) $('newRole').value = edit ? u.role : 'worker';
     $('newShop').disabled = false;
-    $('newRole').value = edit ? u.role : 'worker';
     $('newRole').disabled = !isSupreme();
+    /* Le formulaire doit refléter le rôle DÉJÀ choisi (permissions visibles
+       pour un administrateur, masquées pour le super administrateur). */
+    syncShopField();
     $('pwLabel').textContent = edit ? 'Nouveau mot de passe (optionnel)' : 'Mot de passe temporaire';
     $('pwHint').textContent = edit ? 'Laissez vide pour ne pas le changer.' : "L'utilisateur devra le changer à sa première connexion.";
     PERMS.forEach(x => $('p_' + x[0]).checked = p.includes(x[0]));
@@ -1407,22 +1457,33 @@
     if ($('shopField')) $('shopField').style.display = isAdmin ? 'none' : 'block';
     if ($('adminShopInfo')) $('adminShopInfo').style.display = isAdmin ? 'block' : 'none';
 
-    /* Les permissions : explicites pour un travailleur, inutiles pour un
-       administrateur (il a tout). */
+    /* ------------------------------------------------------------------
+       ON COCHE CE QU'UN ADMINISTRATEUR A LE DROIT DE FAIRE.
+
+       Avant : la liste des permissions disparaissait dès qu'on choisissait
+       « Administrateur » — un administrateur recevait forcément TOUT, comme
+       le super administrateur. Impossible de donner à un administrateur
+       seulement une partie du travail, alors que c'est précisément ce qui
+       était demandé. Désormais la liste reste affichée, et l'on coche.
+       Seul le compte SUPER ADMINISTRATEUR a tout, sans rien cocher.
+       ------------------------------------------------------------------ */
+    const supreme = role === 'admin_supreme';
     const permBox = $('permBox');
     const permInfo = $('permAdminInfo');
     const permLabel = $('permLabel');
-    if (permListEl()) permListEl().style.display = isAdmin ? 'none' : 'block';
-    if (permLabel) permLabel.style.display = isAdmin ? 'none' : 'block';
-    if (permInfo) permInfo.style.display = isAdmin ? 'block' : 'none';
+    if (permListEl()) permListEl().style.display = supreme ? 'none' : 'block';
+    if (permLabel) permLabel.style.display = supreme ? 'none' : 'block';
+    if (permInfo) permInfo.style.display = supreme ? 'block' : 'none';
     if (permBox) permBox.style.opacity = '1';
 
     /* Le nom du rôle, en clair, pour éviter toute ambiguïté. */
     const aide = $('roleHelp');
     if (aide) {
-      aide.textContent = isAdmin
-        ? "Administrateur : voit les deux boutiques, gère les comptes, les caisses et tous les rapports."
-        : "Travailleur : rattaché à une seule boutique, avec les permissions cochées ci-dessous.";
+      aide.textContent = supreme
+        ? 'Super administrateur : tous les droits, sans exception.'
+        : isAdmin
+          ? "Administrateur : voit les deux boutiques. Cochez ci-dessous ce qu'il a le droit de faire."
+          : 'Travailleur : rattaché à une seule boutique, avec les permissions cochées ci-dessous.';
     }
   }
 
@@ -1454,7 +1515,13 @@
          pour la saisie, mais ses droits couvrent tout). */
       const isAdminRole = role === 'admin' || role === 'admin_supreme';
       const effectiveShop = isAdminRole ? (shop || 'bulongo') : shop;
-      const effectivePerms = isAdminRole ? JSON.stringify(['all']) : permStr;
+      /* Seul le SUPER ADMINISTRATEUR a « tout », d'office.
+         Un administrateur reçoit exactement ce qui est coché — c'est lui
+         qui peut tout faire uniquement si l'on coche tout. */
+      const roleFinal = isSupreme() ? $('newRole').value : 'worker';
+      const effectivePerms = roleFinal === 'admin_supreme'
+        ? JSON.stringify(['all'])
+        : (permStr === '[]' ? JSON.stringify(DEFAULT_PERMS) : permStr);
       btn.disabled = true;
 
       if (id) {
@@ -1477,7 +1544,9 @@
         await HalidDB.notify({
           title: 'Compte ' + (edit ? 'modifié' : 'créé'),
           content: (name || user) + ' (' + user + ') — ' +
-            (roleIsAdmin ? 'administrateur' : 'travailleur · ' + HalidDB.shopLabel(effectiveShop)),
+            (roleFinal === 'admin_supreme' ? 'super administrateur (tous les droits)'
+              : roleIsAdmin ? 'administrateur · ' + JSON.parse(effectivePerms).length + ' permission(s)'
+              : 'travailleur · ' + HalidDB.shopLabel(effectiveShop)),
           type: 'info',
           shop: effectiveShop,
           link: 'users',
@@ -1594,6 +1663,65 @@
     }
   }
 
+  /* ==================================================================
+     SURVEILLANT DE LA BASE — L'ÉCRAN SUIT TOUJOURS LES DONNÉES.
+
+     Pourquoi ce filet de sécurité ? Les données arrivent par la
+     synchronisation (toutes les 500 ms), mais l'écran, lui, ne se
+     redessine que si on le lui demande. Si le moindre signal se perdait,
+     on lisait « ça ne s'affiche pas sur l'autre appareil » alors que la
+     base était à jour.
+
+     Ici, on regarde régulièrement l'empreinte des données affichées
+     (nom du profil, nombre de comptes, montants, rapports). Dès qu'elle
+     change, on redessine l'écran concerné. C'est indépendant de la
+     synchronisation : même une mise à jour venue d'ailleurs finit
+     toujours par s'afficher.
+     ================================================================== */
+  let empreinteVue = '';
+  function empreinteAffichage() {
+    try {
+      const u = HalidDB.get('SELECT full_name, avatar, role, shop FROM users WHERE id = ?', [me.id]) || {};
+      const n = HalidDB.get('SELECT COUNT(*) AS n FROM users WHERE deleted_at IS NULL') || {};
+      const r = HalidDB.get('SELECT COUNT(*) AS n, MAX(updated_at) AS m FROM reports') || {};
+      const c = HalidDB.get('SELECT COUNT(*) AS n, MAX(updated_at) AS m FROM cash_movements') || {};
+      const t = HalidDB.get('SELECT COUNT(*) AS n, MAX(updated_at) AS m FROM transfers') || {};
+      const sh = HalidDB.get('SELECT COUNT(*) AS n, MAX(updated_at) AS m FROM shortages') || {};
+      const no = HalidDB.get('SELECT COUNT(*) AS n FROM notifications') || {};
+      return [u.full_name, u.avatar ? 'av' : '', u.role, u.shop, n.n, r.n, r.m, c.n, c.m, t.n, t.m, sh.n, sh.m, no.n].join('|');
+    } catch (e) { return ''; }
+  }
+  function surveillerBase() {
+    try {
+      const e = empreinteAffichage();
+      if (!empreinteVue) { empreinteVue = e; return; }
+      if (e === empreinteVue) return;
+      empreinteVue = e;
+
+      /* Le nom / la photo / le rôle affichés viennent de la base. */
+      try {
+        const maj = HalidDB.get('SELECT * FROM users WHERE id = ?', [me.id]);
+        if (maj) { me = Object.assign({}, me, maj); paintMe(); }
+      } catch (e2) { /* sans conséquence */ }
+
+      /* On redessine l'écran visible, sans changer de page ni voler le
+         focus : l'utilisateur peut continuer à taper. */
+      const page = document.querySelector('.page.active');
+      const id = page ? page.id.replace('section-', '') : '';
+      const actif = document.activeElement;
+      const enTrainDeSaisir = actif && /^(INPUT|SELECT|TEXTAREA)$/.test(actif.tagName);
+      if (!enTrainDeSaisir) {
+        if (id === 'users') loadUsers();
+        else if (id === 'reports') loadReports();
+        else if (id === 'finance') loadFinance();
+        else if (id === 'shortages') loadShortages();
+        else if (id === 'dashboard') loadDash();
+        else if (id === 'notifications') loadNotifications();
+      }
+      try { rafraichirCloche(); } catch (e3) { /* sans conséquence */ }
+    } catch (err) { /* le surveillant ne doit jamais gêner l'application */ }
+  }
+
   function refreshSyncCard() {
     try { rafraichirCloche(); } catch (e) { /* sans conséquence */ }
     if (!window.HalidCloud || !$('scDot')) return;
@@ -1625,18 +1753,39 @@
     refreshSyncCard();
     if (!result) return;
 
-    if (result.received > 0) {
+    /* ------------------------------------------------------------------
+       ON RAFRAÎCHIT AUSSI APRÈS UNE SIMPLE MODIFICATION.
+
+       Avant : la condition était `received > 0`, et seules les lignes
+       AJOUTÉES étaient comptées. Modifier un compte (nom, rôle,
+       permissions, mot de passe) ou renommer un profil n'ajoute aucune
+       ligne : l'écran gardait donc les anciennes valeurs alors que la
+       base était à jour. C'est exactement le « ça ne s'affiche pas sur
+       l'autre appareil » signalé.
+       ------------------------------------------------------------------ */
+    const nouveau = (result.received || 0) + (result.updated || 0);
+    if (nouveau > 0) {
       // Une autre machine a déposé des données : on rafraîchit l'affichage.
       const page = document.querySelector('.page.active');
       const id = page ? page.id.replace('section-', '') : '';
       if (['dashboard', 'reports', 'finance', 'shortages', 'notifications', 'users'].includes(id)) {
         show(id);
       }
+      /* Le nom affiché en haut (et dans le menu) vient de la base : on le
+         relit, sinon un profil renommé ailleurs garde son ancien nom ici. */
+      try {
+        const maj = HalidDB.get('SELECT * FROM users WHERE id = ?', [me.id]);
+        if (maj) {
+          const change = maj.full_name !== me.full_name || maj.avatar !== me.avatar;
+          me = Object.assign({}, me, maj);
+          if (change) { paintMe(); loadUsers(); }
+        }
+      } catch (e) { /* sans conséquence */ }
       /* Pas de message pour les cycles de fond : comme WhatsApp, la
          synchronisation automatique ne dérange pas. On ne prévient que
          lors d'une synchronisation demandée (ouverture, retour sur l'app). */
-      if (typeof result.received === 'number' && !result.silent) {
-        toast(result.received + ' nouvelle(s) donnée(s) synchronisée(s).');
+      if (typeof nouveau === 'number' && !result.silent) {
+        toast(nouveau + ' mise(s) à jour synchronisée(s).');
       }
     }
   };

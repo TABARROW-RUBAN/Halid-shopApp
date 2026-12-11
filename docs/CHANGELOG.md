@@ -1,5 +1,59 @@
 # Journal des modifications
 
+## Version 28 — 8 décembre 2026
+
+### 1. Une modification s'affiche maintenant sur les autres appareils
+
+Le défaut signalé — « je change un profil, j'ajoute un utilisateur… ça
+n'affiche pas dans un autre appareil » — venait de TROIS causes, toutes
+corrigées :
+
+- **Seules les lignes AJOUTÉES étaient comptées comme du nouveau.** Modifier
+  un compte (nom, rôle, permissions, mot de passe) ou renommer un profil
+  n'ajoute aucune ligne : l'application recevait bien la donnée mais croyait
+  qu'il n'y avait rien de neuf, et gardait l'ancienne valeur à l'écran.
+  Les modifications comptent désormais comme des nouveautés.
+- **Les comptes n'étaient pas comptés dans les mises à jour.** Ils le sont.
+- **L'écran ne se rafraîchissait que sur certaines pages.** Un surveillant
+  vérifie maintenant chaque seconde l'empreinte des données (nom, rôle,
+  comptes, rapports, caisses, transferts, manquants) et redessine l'écran dès
+  qu'elle change — sans jamais voler le curseur si vous êtes en train de
+  taper. Il fonctionne même si la synchronisation, elle, ne dit rien.
+
+### 2. On coche ce qu'un administrateur a le droit de faire
+
+Avant, la liste des permissions disparaissait dès qu'on choisissait
+« Administrateur » : un administrateur recevait forcément TOUT, comme le
+super administrateur. Désormais :
+
+- **Super administrateur** : tout, d'office (rien à cocher).
+- **Administrateur** : exactement les cases cochées. Tout cocher = tout faire.
+- **Travailleur** : exactement les cases cochées, une seule boutique.
+- Un administrateur sans aucune case cochée reçoit tous les droits (pour ne
+  pas bloquer les comptes créés avant cette version).
+
+### 3. Accès rapide « Utilisateur »
+
+Le bouton s'appelle désormais **Utilisateur** (au lieu de « Nouveau compte »),
+et le formulaire s'ouvre vraiment du premier coup : l'écran s'affiche
+d'abord, la fenêtre ensuite. Sur téléphone, il fallait auparavant ouvrir un
+compte puis refermer le formulaire pour que le bouton fonctionne.
+
+### 4. Assistant : la réponse ne peut plus manquer
+
+- **La bulle d'attente devient la réponse.** Avant, on ajoutait trois points,
+  puis on les remplaçait par une nouvelle bulle. Si cet ajout échouait, les
+  points restaient à l'écran et aucune réponse n'apparaissait — exactement le
+  « rond blanc qui réfléchit sans jamais répondre ». Il n'y a plus d'ajout
+  après coup : la bulle déjà présente est remplie.
+- **Écriture par deux chemins** (mise en forme, puis texte brut) : une bulle ne
+  peut plus rester vide.
+- **Bouton ⓘ Diagnostic** dans l'en-tête de l'assistant : il affiche la
+  version, le navigateur, la taille d'écran, la dernière erreur et le résultat
+  d'un vrai test de réponse. D'un coup d'œil, on sait ce qui se passe sur
+  l'appareil.
+- Version **v28** affichée dans l'en-tête de l'assistant.
+
 ## Version 27 — 8 décembre 2026
 
 ### Assistant : la réponse ne peut plus rester invisible

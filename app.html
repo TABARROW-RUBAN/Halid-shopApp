@@ -360,6 +360,7 @@
     <select class="form-select mb-1" id="newRole">
       <option value="worker">Travailleur</option>
       <option value="admin">Administrateur</option>
+      <option value="admin_supreme" id="optSupreme" style="display:none">Super administrateur (tous les droits)</option>
     </select>
     <small class="text-muted d-block mb-2" id="roleHelp"></small>
 
@@ -384,7 +385,7 @@
       <label class="form-label small fw-bold text-muted text-uppercase" id="permLabel">Permissions</label>
       <div class="alert alert-light border py-2 px-3 small mb-2" id="permAdminInfo" style="display:none">
         <i class="fas fa-shield-halved me-1 text-danger"></i>
-        Un administrateur a <b>toutes les permissions</b> : rien à cocher.
+        Un <b>super administrateur</b> a toutes les permissions : rien à cocher.
       </div>
       <div id="permList"></div>
     </div>

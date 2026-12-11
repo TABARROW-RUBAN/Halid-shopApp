@@ -259,6 +259,7 @@
 
   /* ---------- Interface ---------- */
   let racine = null;
+  let dernierErreur = '';
 
   function construire() {
     if (racine) return racine;
@@ -269,7 +270,9 @@
       '<div class="ia-panneau" role="dialog" aria-label="Assistant Halid Shop">' +
       '  <div class="ia-tete">' +
       '    <div class="ia-avatar"><i class="fas fa-robot"></i></div>' +
-      '    <div class="ia-titre"><b>Assistant Halid Shop</b><small>Données réelles · v27</small></div>' +
+      '    <div class="ia-titre"><b>Assistant Halid Shop</b><small>Données réelles · v28</small></div>' +
+      '    <button class="ia-info" data-ia="diagnostic" aria-label="Diagnostic" title="Diagnostic">' +
+      '      <i class="fas fa-circle-info"></i></button>' +
       '    <button class="ia-x" data-ia="fermer" aria-label="Fermer"><i class="fas fa-xmark"></i></button>' +
       '  </div>' +
       '  <div class="ia-corps" id="iaCorps"></div>' +
@@ -307,17 +310,34 @@
       setTimeout(() => { try { corps.scrollTop = corps.scrollHeight; } catch (e) {} }, 300);
     };
 
+    /* Écrit un texte dans une bulle, par DEUX chemins successifs :
+       d'abord la mise en forme (gras, italique, sauts de ligne), et si
+       quoi que ce soit échoue, le TEXTE BRUT. Une bulle ne peut donc
+       jamais rester vide. */
+    const remplir = (el, texte) => {
+      const brut = String(texte == null ? '' : texte);
+      try {
+        el.innerHTML = esc(brut)
+          .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+          .replace(/_(.+?)_/g, '<i>$1</i>')
+          .replace(/\n/g, '<br>');
+      } catch (e) {
+        try { el.textContent = brut; } catch (e2) {}
+      }
+      /* Filet de sécurité : si la mise en forme a produit du vide, on
+         affiche le texte tel quel. */
+      if (!el.textContent || !el.textContent.trim()) {
+        try { el.textContent = brut || 'Réponse indisponible.'; } catch (e) {}
+      }
+    };
+
     const bulle = (qui, texte) => {
       const d = document.createElement('div');
       d.className = 'ia-msg ' + qui;
-      /* Gras **…** et italique _…_ sans passer par du HTML risqué. */
-      const sur = esc(texte)
-        .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
-        .replace(/_(.+?)_/g, '<i>$1</i>')
-        .replace(/\n/g, '<br>');
-      d.innerHTML = sur;
+      remplir(d, texte);
       corps.appendChild(d);
       defiler();
+      return d;
     };
 
     const demander = (texte) => {
@@ -326,41 +346,52 @@
       bulle('moi', t);
 
       /* --------------------------------------------------------------
-         « ÉCRIT… » — SANS CELA, ON CROIT QUE L'ASSISTANT EST MORT.
-         La réponse demande un petit moment. Rien ne bougeait à l'écran
-         entre la question et la réponse : sur un téléphone, cela se lit
-         comme « il ne répond pas ». Trois points animés montrent que le
-         travail est en cours.
+         LA MÊME BULLE SERT D'ATTENTE PUIS DE RÉPONSE.
+
+         Avant : on ajoutait trois points, puis on supprimait cet élément
+         et on ajoutait une AUTRE bulle. Si ce deuxième ajout échouait sur
+         le téléphone, les points restaient à l'écran pour toujours et
+         aucune réponse n'apparaissait — exactement le défaut signalé.
+         Désormais il n'y a AUCUN ajout après coup : la bulle déjà
+         présente est remplie. Impossible qu'elle reste vide.
          -------------------------------------------------------------- */
-      const attente = document.createElement('div');
-      attente.className = 'ia-msg ia ia-attente';
-      attente.innerHTML = '<span></span><span></span><span></span>';
-      corps.appendChild(attente);
+      const reponse = bulle('ia', '');
+      reponse.innerHTML = '<span class="ia-point"></span><span class="ia-point"></span><span class="ia-point"></span>';
+      reponse.classList.add('ia-attente');
       defiler();
 
-      setTimeout(() => {
-        /* AUCUNE PANNE NE DOIT RESTER SILENCIEUSE.
-           Avant : si le calcul de la réponse échouait (donnée illisible,
-           question inattendue), l'exception était perdue et AUCUNE bulle
-           n'apparaissait — la conversation semblait figée. On affiche
-           désormais toujours quelque chose. */
+      const ecrireReponse = () => {
+        reponse.classList.remove('ia-attente');
         let txt = '';
         try {
           const r = repondre(t);
           if (r && typeof r.texte === 'string') txt = r.texte;
         } catch (e) {
           console.error('[Assistant] réponse impossible :', e);
+          dernierErreur = (e && (e.message || String(e))) || 'erreur inconnue';
           txt = '';
         }
-        try { attente.remove(); } catch (e) {}
-
-        if (!txt.trim()) {
-          txt = 'Je n\'ai pas pu préparer la réponse.\n\n' +
-            'Réessayez en une phrase simple, par exemple :\n' +
-            '• « combien en caisse ? »\n• « unités vendues ce mois ? »\n• « combien de manquants ? »';
+        if (!txt || !txt.trim()) {
+          /* Jamais de silence : on explique ce qu'on sait faire. */
+          txt = 'Je n\'ai pas bien compris cette question.\n\n' +
+            'Essayez avec un de ces mots :\n' +
+            '• combien en caisse ?\n• unités vendues ce mois ?\n' +
+            '• combien de manquants ?\n• Airtel Money ce mois ?';
         }
-        bulle('ia', txt);
-      }, 200);
+        remplir(reponse, txt);
+        defiler();
+      };
+
+      /* Le calcul est SYNCHRONE : on le fait tout de suite, après avoir
+         laissé le navigateur peindre les trois points (deux trames). */
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => setTimeout(() => {
+          try { ecrireReponse(); }
+          catch (e) { try { reponse.textContent = 'Erreur : ' + (e.message || e); } catch (e2) {} }
+        }, 90));
+      } else {
+        setTimeout(ecrireReponse, 90);
+      }
     };
 
     /* Envoi unique, quelle que soit la manière d'appuyer :
@@ -386,6 +417,12 @@
       if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); envoyer(); }
     });
     racine.querySelectorAll('[data-ia="fermer"]').forEach(x => { x.onclick = fermer; });
+    racine.querySelectorAll('[data-ia="diagnostic"]').forEach(x => {
+      x.onclick = () => {
+        try { diagnostic(); }
+        catch (e) { bulle('ia', 'Diagnostic impossible : ' + (e.message || e)); }
+      };
+    });
 
     /* Message d'accueil, une seule fois. */
     bulle('ia', 'Bonjour ! Je suis l\'assistant Halid Shop.\n\n' +
@@ -449,7 +486,48 @@
   }
   function montrer() { open(); }
 
-  window.Assistant = { open, fermer, montrer, repondre, VERSION: '27' };
+  /* --------------------------------------------------------------
+     DIAGNOSTIC — pour voir sur le téléphone ce qui se passe vraiment.
+     Affiche dans la conversation : navigateur, version, taille de
+     l'écran, dernière erreur, et le résultat d'un aller-retour réel.
+     -------------------------------------------------------------- */
+  function diagnostic() {
+    const vv = window.visualViewport;
+    const l = [
+      '**Diagnostic de l\'assistant**',
+      'Version : ' + 'v28',
+      'Navigateur : ' + (navigator.userAgent || '?'),
+      'Écran : ' + (window.screen ? window.screen.width + '×' + window.screen.height : '?') +
+        ' · fenêtre : ' + window.innerWidth + '×' + window.innerHeight +
+        (vv ? ' · visible : ' + Math.round(vv.width) + '×' + Math.round(vv.height) : ' · pas de visualViewport'),
+      'Base : ' + (window.HalidDB ? 'chargée' : 'ABSENTE'),
+      'Dernière erreur : ' + (dernierErreur || 'aucune'),
+      'Test de réponse : ' + (function () {
+        try {
+          const r = repondre('combien en caisse');
+          return (r && r.texte) ? 'OK — « ' + String(r.texte).replace(/\s+/g, ' ').slice(0, 70) + '… »' : 'ÉCHEC (réponse vide)';
+        } catch (e) { return 'ÉCHEC — ' + (e.message || e); }
+      })()
+    ];
+    const txt = l.join('\n');
+    /* On écrit directement dans la conversation : `bulle` appartient à
+       l'écran, pas à cette fonction. */
+    try {
+      construire();
+      const corps = racine && racine.querySelector('#iaCorps');
+      if (corps) {
+        const d = document.createElement('div');
+        d.className = 'ia-msg ia';
+        d.textContent = txt;
+        d.style.whiteSpace = 'pre-wrap';
+        corps.appendChild(d);
+        corps.scrollTop = corps.scrollHeight;
+      }
+    } catch (e) { console.error('[Assistant] diagnostic :', e); }
+    return txt;
+  }
+
+  window.Assistant = { open, fermer, montrer, repondre, diagnostic, VERSION: '28' };
 
   /* ---------- Styles ---------- */
   const style = document.createElement('style');
@@ -470,6 +548,7 @@
   .ia-titre b{display:block;font-size:.98rem;font-weight:800}
   .ia-titre small{display:block;font-size:.74rem;opacity:.92}
   .ia-x{background:rgba(255,255,255,.2);border:0;color:#fff;width:34px;height:34px;border-radius:50%;flex:none}
+  .ia-info{background:rgba(255,255,255,.16);border:0;color:#fff;width:32px;height:32px;border-radius:50%;flex:none}
   .ia-corps{flex:1;overflow-y:auto;padding:14px;background:#f6f7fb;-webkit-overflow-scrolling:touch}
   .ia-msg{max-width:88%;padding:11px 14px;border-radius:16px;margin-bottom:10px;
     font-size:.94rem;line-height:1.5;word-wrap:break-word}
@@ -493,10 +572,10 @@
   @media(max-width:420px){.ia-pied button .ia-lib{display:none}}
   /* Trois points qui respirent, le temps de préparer la réponse */
   .ia-attente{display:flex;gap:5px;align-items:center;padding:15px 16px}
-  .ia-attente span{width:7px;height:7px;border-radius:50%;background:#b9c0cf;
+  .ia-attente .ia-point,.ia-attente span{display:inline-block;width:7px;height:7px;border-radius:50%;background:#b9c0cf;
     animation:iaPoint 1s infinite ease-in-out}
-  .ia-attente span:nth-child(2){animation-delay:.15s}
-  .ia-attente span:nth-child(3){animation-delay:.3s}
+  .ia-attente .ia-point:nth-child(2),.ia-attente span:nth-child(2){animation-delay:.15s}
+  .ia-attente .ia-point:nth-child(3),.ia-attente span:nth-child(3){animation-delay:.3s}
   @keyframes iaPoint{0%,80%,100%{opacity:.35;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
   `;
   document.head.appendChild(style);
